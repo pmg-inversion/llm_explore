@@ -1,0 +1,65 @@
+name: plexus
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: plexus
+      POSTGRES_USER: plexus
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-plexus}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U plexus -d plexus"]
+      interval: 3s
+      retries: 20
+
+  backend:
+    build: ./backend
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/plexus
+      DB_USER: plexus
+      DB_PASSWORD: ${DB_PASSWORD:-plexus}
+      PLEXUS_SAMPLE_DATA: ${PLEXUS_SAMPLE_DATA:-true}
+      PLEXUS_SYNC_CRON: ${PLEXUS_SYNC_CRON:--}
+      PLEXUS_CORS_ORIGINS: http://localhost:4200
+      # Connectors: all off by default; the variables are listed in README.md
+      JIRA_ENABLED: ${JIRA_ENABLED:-false}
+      JIRA_URL: ${JIRA_URL:-}
+      JIRA_USER: ${JIRA_USER:-}
+      JIRA_TOKEN: ${JIRA_TOKEN:-}
+      JIRA_PROJECTS: ${JIRA_PROJECTS:-}
+      GITLAB_ENABLED: ${GITLAB_ENABLED:-false}
+      GITLAB_URL: ${GITLAB_URL:-}
+      GITLAB_TOKEN: ${GITLAB_TOKEN:-}
+      GITLAB_GROUP: ${GITLAB_GROUP:-}
+      CONFLUENCE_ENABLED: ${CONFLUENCE_ENABLED:-false}
+      CONFLUENCE_URL: ${CONFLUENCE_URL:-}
+      CONFLUENCE_USER: ${CONFLUENCE_USER:-}
+      CONFLUENCE_TOKEN: ${CONFLUENCE_TOKEN:-}
+      CONFLUENCE_SPACES: ${CONFLUENCE_SPACES:-}
+      CORPDB_ENABLED: ${CORPDB_ENABLED:-false}
+      CORPDB_URL: ${CORPDB_URL:-}
+      CORPDB_USER: ${CORPDB_USER:-}
+      CORPDB_PASSWORD: ${CORPDB_PASSWORD:-}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "8091:8080"   # direct API access, used by `ng serve` during development
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8080 && printf \"GET /actuator/health HTTP/1.0\\r\\n\\r\\n\" >&3 && grep -q UP <&3'"]
+      interval: 5s
+      retries: 30
+      start_period: 10s
+
+  frontend:
+    build: ./frontend
+    ports:
+      - "8090:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  pgdata:

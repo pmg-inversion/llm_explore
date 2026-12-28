@@ -1,0 +1,73 @@
+server:
+  port: 8080
+  compression:
+    enabled: true
+    mime-types: application/json
+
+spring:
+  application:
+    name: plexus
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/plexus}
+    username: ${DB_USER:plexus}
+    password: ${DB_PASSWORD:plexus}
+  flyway:
+    locations: classpath:db/migration
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+plexus:
+  # Load the fictional sample company when the database is empty.
+  sample-data: ${PLEXUS_SAMPLE_DATA:true}
+  # Entity ids that route search never passes through (company root, platform groups):
+  # a route via them is true but says nothing useful.
+  path-skip-ids: ${PLEXUS_PATH_SKIP_IDS:co,xdb}
+  # Entities with more links than this are shown but not expanded at the second step of the map.
+  hub-threshold: 10
+  # CORS origins for running the Angular dev server separately (ng serve).
+  cors-origins: ${PLEXUS_CORS_ORIGINS:http://localhost:4200}
+
+  sync:
+    # Cron for syncing every enabled connector; "-" disables the schedule (manual POST /api/sync/{source} still works).
+    cron: ${PLEXUS_SYNC_CRON:-}
+
+  connectors:
+    jira:
+      enabled: ${JIRA_ENABLED:false}
+      base-url: ${JIRA_URL:}
+      user: ${JIRA_USER:}
+      token: ${JIRA_TOKEN:}
+      project-keys: ${JIRA_PROJECTS:}
+    gitlab:
+      enabled: ${GITLAB_ENABLED:false}
+      base-url: ${GITLAB_URL:}
+      token: ${GITLAB_TOKEN:}
+      group: ${GITLAB_GROUP:}
+      # Merge requests in this many days count towards inferred "supports" links.
+      window-days: 180
+      min-merge-requests: 3
+    confluence:
+      enabled: ${CONFLUENCE_ENABLED:false}
+      base-url: ${CONFLUENCE_URL:}
+      user: ${CONFLUENCE_USER:}
+      token: ${CONFLUENCE_TOKEN:}
+      space-keys: ${CONFLUENCE_SPACES:}
+    corpdb:
+      enabled: ${CORPDB_ENABLED:false}
+      url: ${CORPDB_URL:}
+      user: ${CORPDB_USER:}
+      password: ${CORPDB_PASSWORD:}
+      # Each query is optional. Column names are the contract; adapt the SQL to your schema.
+      queries:
+        products: "select id, name as title, '' as sub from products"
+        # product_id: owning product; parent_id: parent component for modules (either may be null)
+        components: "select id, name as title, kind as sub, product_id, parent_id from product_components"
+        departments: "select id, name as title, kind as sub, parent_id from departments"
+        employees: "select id, full_name as title, position as sub, department_id as parent_id, email, login from employees"
+        clients: "select id, name as title, '' as sub from clients"
+        client-products: "select client_id as src, product_id as dst from client_products"
+        component-platforms: "select component_id as src, platform as dst from component_platforms"
