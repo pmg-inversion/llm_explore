@@ -1,0 +1,1040 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plexus prototype</title>
+<meta name="claude:search" content="An interactive graph of a software company's products, components, subject areas, people, departments, projects, epics and clients. Click any entity to centre it, with parents above, children below, related entities to the left and siblings to the right, see a map of linked entities in columns by type with routes traced on hover, find how two entities are connected, or orbit a 3D view with one layer per entity type. Soft cards with type icons, a browsable catalogue of every entity by layer, and a legend for each view. Similar to TheBrain, a mind-map or knowledge-graph browser.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&family=Inter:wght@400;500;600&family=Libre+Caslon+Text:wght@400;700&family=Manrope:wght@400;600;700&family=Nunito:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+
+:root{--f:'Nunito',system-ui,sans-serif;--fh:'Nunito',system-ui,sans-serif;
+--bg:light-dark(#f3f1ed,#16161a);--ink:light-dark(#22252b,#ecebef);--mute:light-dark(#6c6f76,#9d9ca6);--line:light-dark(#e3dfd8,#2a2a31);--panel:light-dark(#fff,#202027);--edge:light-dark(#cdc6ba,#46454f);--acc:light-dark(#4f7fe0,#7fa4f5);
+--t-dept:light-dark(#7d879c,#a9b2c6);--t-employee:light-dark(#4f7fe0,#7fa4f5);--t-project:light-dark(#e09a2d,#f2b65a);--t-epic:light-dark(#d9704f,#f0957a);--t-product:light-dark(#cc4459,#f27a8c);--t-component:light-dark(#e07f72,#f5a397);--t-domain:light-dark(#36976f,#62c39a);--t-env:light-dark(#7d63d6,#a691f0);--t-client:light-dark(#3c4250,#c9ccd6)}
+
+.t-dept{--c:var(--t-dept)}.t-employee{--c:var(--t-employee)}.t-project{--c:var(--t-project)}.t-epic{--c:var(--t-epic)}.t-product{--c:var(--t-product)}.t-component{--c:var(--t-component)}.t-domain{--c:var(--t-domain)}.t-env{--c:var(--t-env)}.t-client{--c:var(--t-client)}
+
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.45 var(--f);display:flex;flex-direction:column;overflow:hidden;transition:background .25s,color .25s}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+
+header{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:10px max(16px,2vw);border-bottom:1px solid var(--line)}
+.brand{display:flex;align-items:center;gap:9px;margin-right:auto}
+.brand b{font-family:var(--fh);font-size:20px;font-weight:800;letter-spacing:-.01em}
+.brand span{color:var(--mute);font-size:14px}
+.brand svg{width:26px;height:26px;color:var(--acc)}
+.search{position:relative;flex:1 1 240px;max-width:420px}
+.search input{width:100%;height:44px;border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:0 12px;font-size:16px}
+.res{position:absolute;z-index:20;left:0;right:0;top:48px;margin:0;padding:6px;list-style:none;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px rgb(0 0 0/.18)}
+.res li{display:flex;align-items:center;gap:9px;padding:8px 10px;border-radius:8px;cursor:pointer}
+.res li[aria-selected=true],.res li:hover{background:var(--line)}
+.res i,.li i{width:9px;height:9px;border-radius:50%;background:var(--c);flex:none}
+.res small{margin-left:auto;color:var(--mute);font-size:13px}
+.seg{display:flex;border:1px solid var(--line);border-radius:10px;padding:3px;gap:2px;background:var(--panel)}
+.seg button{border:0;background:none;border-radius:7px;min-height:38px;padding:0 13px;font-size:15px;color:var(--mute)}
+.seg button[aria-pressed=true]{background:var(--bg);color:var(--ink);font-weight:600;box-shadow:0 1px 3px rgb(0 0 0/.12)}
+.tog{display:flex;align-items:center;gap:8px;min-height:44px;font-size:15px;cursor:pointer}
+.tog input{width:18px;height:18px;accent-color:var(--acc)}
+
+
+main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 340px}
+#stage{position:relative;overflow:hidden;min-height:0;--nw:170px}
+#edges,#c3,#nodes,#labels{position:absolute;inset:0;width:100%;height:100%}
+#nodes,#labels{pointer-events:none}
+#edges path{fill:none;stroke:var(--c,var(--edge));stroke-width:1.8;stroke-opacity:.6;transition:stroke .15s}
+#edges .inf{stroke-dasharray:4 4}
+#edges .sib{stroke:var(--edge);stroke-dasharray:1 5;stroke-linecap:round;stroke-width:2;stroke-opacity:1}
+#edges .x{stroke:var(--edge);stroke-width:1;stroke-opacity:.8}
+#edges .hl{stroke:var(--acc);stroke-width:2.2;stroke-opacity:1}
+.gl{position:absolute;left:0;top:0;font-size:13px;color:var(--mute);white-space:nowrap;animation:fade .45s both}
+@keyframes fade{from{opacity:0}}
+.n .bd{position:absolute;top:-9px;right:-9px;min-width:24px;height:22px;padding:0 6px;border-radius:11px;background:var(--panel);color:var(--c);box-shadow:0 0 0 1.5px var(--c);font-size:13px;font-weight:800;line-height:22px;text-align:center;cursor:pointer}
+.n .bd:empty,.n.focus .bd{display:none}
+#peekE{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#peekE path{fill:none;stroke:var(--c);stroke-width:1.6;stroke-opacity:.75;stroke-dasharray:3 4;animation:fade .2s both}
+#peekN{position:absolute;inset:0;pointer-events:none;z-index:4}
+.n.pk{font-size:13px;padding:4px 10px 4px 4px;max-width:180px;animation:fade .22s both}
+.n.pk .ic{width:22px;height:22px;padding:4px}
+.n.pk small{display:block;font-size:13px;color:var(--mute);font-weight:400}
+.n.pk.more{padding:7px 12px;color:var(--mute)}
+#stage.peeking #nodes .n:not(.pkon){filter:opacity(.3)}
+#stage.peeking #edges path:not(.hl){stroke-opacity:.12}
+#stage.peeking #labels{opacity:.3}
+
+#map{position:absolute;inset:0;display:flex;flex-direction:column}
+#mapbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:10px 12px 4px}
+#mapbar .search{flex:1 1 220px;max-width:380px}
+#mapbar .search input{height:44px}
+#pclear,.bt{border:1px solid var(--line);background:var(--panel);border-radius:10px;min-height:44px;padding:0 14px;font-size:15px}
+#mapsc{flex:1;overflow:auto;position:relative}
+#mapin{position:relative;min-width:100%}
+#medges,#mnodes{position:absolute;left:0;top:0}
+#medges path{fill:none;stroke:var(--edge);stroke-width:1.4;transition:stroke-opacity .15s}
+#medges path.f{stroke:var(--c);stroke-width:2.2;stroke-opacity:.8}
+#medges .inf{stroke-dasharray:4 4}
+#medges text{font-size:13px;fill:var(--mute);paint-order:stroke;stroke:var(--bg);stroke-width:5px;stroke-linejoin:round;transition:opacity .15s}
+#mnodes .n{transition:opacity .15s,box-shadow .15s}
+#mnodes .n.far{opacity:.8}
+#mnodes .n.me{font-weight:800;box-shadow:0 0 0 2.5px var(--c),0 8px 22px rgb(0 0 0/.12)}
+#map.dim #mnodes .n:not(.on){opacity:.22}
+#map.dim #mnodes .n.on{opacity:1}
+#map.dim #medges path:not(.on){stroke-opacity:.08}
+#map.dim #medges path.on{stroke:var(--acc);stroke-opacity:1;stroke-width:2.4}
+#map.dim #medges text:not(.on){opacity:.1}
+.lane{position:absolute;top:12px;transform:translateX(-50%);font-size:14px;font-weight:700;color:var(--mute);white-space:nowrap}
+.empty{position:absolute;left:24px;top:24px;margin:0;color:var(--mute);max-width:520px}
+
+.n{position:absolute;left:0;top:0;pointer-events:auto;display:flex;align-items:center;gap:7px;padding:6px 11px;max-width:var(--nw);white-space:nowrap;font-size:14px;line-height:1.2;border:0;background:none;will-change:transform;user-select:none;-webkit-user-select:none}
+.n.out{pointer-events:none}
+.n:hover{z-index:3}
+.n .ic{width:16px;height:16px;flex:none;color:var(--c);display:grid;place-items:center}
+.n .ic svg{width:100%;height:100%}
+.n .tx{display:flex;flex-direction:column;align-items:flex-start;overflow:hidden}
+.n .l{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.n small{display:none}
+.n.focus{max-width:min(300px,60vw);z-index:2}
+.n.focus small{display:block;font-size:13px;color:var(--mute);font-weight:400;margin-top:2px}
+
+/* D Cards */
+.n{background:var(--panel);border-radius:12px;padding:6px 12px 6px 6px;font-weight:600;box-shadow:0 1px 2px rgb(0 0 0/.07),0 4px 14px rgb(0 0 0/.07)}
+.n .ic{width:26px;height:26px;padding:5px;border-radius:8px;background:color-mix(in srgb,var(--c) 17%,transparent)}
+.n:hover{box-shadow:0 0 0 2px var(--c),0 6px 18px rgb(0 0 0/.1)}
+.n.focus{font-size:18px;font-weight:800;padding:12px 20px 12px 12px;border-radius:16px;box-shadow:0 0 0 2px var(--c),0 10px 30px rgb(0 0 0/.14)}
+.n.focus .ic{width:40px;height:40px;padding:9px;border-radius:11px}
+
+#c3{cursor:grab;touch-action:none}
+#c3:active{cursor:grabbing}
+#lay{position:absolute;right:12px;top:12px;width:250px;max-height:calc(100% - 56px);display:flex;flex-direction:column;background:var(--panel);border-radius:14px;box-shadow:0 1px 2px rgb(0 0 0/.07),0 6px 22px rgb(0 0 0/.1);z-index:7}
+#lq{margin:8px 8px 4px;height:42px;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:0 11px;font-size:16px}
+#lyl{padding:2px 6px 6px}
+.lh{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;border:0;background:none;border-radius:8px;min-height:40px;padding:0 10px;font-size:14px;font-weight:700;text-align:left}
+.lh small{color:var(--mute);font-weight:600;font-size:13px}
+.lh::after{content:'‹';color:var(--mute);font-size:16px;line-height:1;margin-left:auto;padding-left:6px}
+.ly:hover .lh,.ly.open .lh,.ly:focus-within .lh{background:var(--line)}
+#lay ul{list-style:none;margin:0;padding:6px}
+.ly ul{display:none;position:absolute;top:0;right:calc(100% - 4px);width:min(270px,calc(100vw - 300px));max-height:calc(var(--sh,600px) - 40px);overflow-y:auto;background:var(--panel);border-radius:14px;box-shadow:0 1px 2px rgb(0 0 0/.07),0 10px 30px rgb(0 0 0/.14)}
+.ly:hover ul,.ly.open ul,.ly:focus-within ul{display:block}
+#lyl:hover .ly.open:not(:hover) ul{display:none}
+#lay .tg{font-size:13px;color:var(--mute);font-weight:700;padding:8px 8px 2px}
+#lay .li{min-height:36px;font-size:14px}
+#lay .li.cur{background:color-mix(in srgb,var(--acc) 16%,transparent)}
+#lres{overflow-y:auto;min-height:0;flex:1}
+#lay.q #lyl,#lay:not(.q) #lres{display:none}
+
+#crumbs{position:absolute;left:12px;top:10px;display:flex;align-items:center;gap:8px;max-width:calc(100% - 24px);font-size:13px;color:var(--mute);z-index:5}
+#back{border:1px solid var(--line);background:var(--bg);border-radius:8px;min-height:36px;padding:0 10px;font-size:14px}
+#back:disabled{opacity:.4;cursor:default}
+#trail{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#trail button{border:0;background:none;padding:0;color:var(--mute);font-size:13px;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px}
+#hint{position:absolute;left:12px;bottom:8px;max-width:calc(100% - 24px);margin:0;padding:3px 8px;border-radius:8px;background:color-mix(in srgb,var(--bg) 88%,transparent);font-size:13px;color:var(--mute);pointer-events:none;z-index:6}
+
+aside{border-left:1px solid var(--line);background:var(--panel);overflow-y:auto;padding:12px 18px 24px}
+#legend{border-bottom:1px solid var(--line);margin-bottom:14px;padding-bottom:8px}
+#legend summary{cursor:pointer;font-weight:700;font-size:14px;min-height:36px;display:flex;align-items:center;gap:6px;list-style:none}
+#legend summary::-webkit-details-marker{display:none}
+#legend summary::before{content:'▸';color:var(--mute);font-size:12px;width:12px}
+#legend[open] summary::before{content:'▾'}
+#legb{font-size:13px}
+#legb h4{margin:6px 0 4px;font-size:13px;color:var(--mute);font-weight:700}
+.lgt{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:3px 10px;margin-bottom:8px}
+.lgt span{display:flex;align-items:center;gap:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lgt i{width:11px;height:11px;border-radius:3px;background:var(--c);flex:none}
+.lgl{display:grid;grid-template-columns:38px minmax(0,1fr);gap:5px 8px;align-items:center}
+.lgl svg{width:38px;height:12px;overflow:visible}
+#browse{position:fixed;inset:0;z-index:50;background:rgb(0 0 0/.28);display:flex;justify-content:center;align-items:flex-start;padding:64px 16px 16px}
+.bx{width:min(1180px,100%);max-height:100%;display:flex;flex-direction:column;background:var(--panel);border-radius:18px;box-shadow:0 20px 60px rgb(0 0 0/.25);overflow:hidden}
+.bh{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;padding:14px 16px;border-bottom:1px solid var(--line)}
+.bh h2{margin:0;font-family:var(--fh);font-size:22px;margin-right:auto}
+#bq{flex:1 1 220px;max-width:360px;height:44px;border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:0 12px;font-size:16px}
+#bclose{border:0;background:none;width:44px;height:44px;border-radius:10px;font-size:20px;color:var(--mute)}
+#bclose:hover{background:var(--line)}
+#bcols{overflow-y:auto;padding:10px 12px 16px;display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:4px 14px;align-items:start}
+.bc h3{margin:8px 8px 2px;font-size:15px;font-family:var(--fh)}
+.bc h3 small{color:var(--mute);font-weight:600;font-size:13px;margin-left:6px}
+.bc .tg{font-size:13px;color:var(--mute);font-weight:700;padding:6px 8px 2px}
+.bc ul{list-style:none;margin:0;padding:0}
+.bc .li{min-height:34px;font-size:14px}
+.bc .li.cur{background:color-mix(in srgb,var(--acc) 16%,transparent)}
+aside .kind{margin:0;color:var(--mute);font-size:14px}
+aside h2{font-family:var(--fh);font-size:28px;line-height:1.08;margin:4px 0 4px}
+aside .sub{margin:0 0 12px;color:var(--mute)}
+.ins{margin:0 0 12px;padding:9px 12px;border-radius:10px;background:color-mix(in srgb,var(--acc) 10%,transparent);font-size:14px}
+.ins.warn{background:color-mix(in srgb,#e6261f 13%,transparent)}
+.ins b{font-weight:700}
+.src{font-size:13px;color:var(--mute);margin:0 0 14px}
+aside h3{font-size:14px;font-weight:600;color:var(--mute);margin:16px 0 4px}
+aside ul{list-style:none;margin:0;padding:0}
+.li{display:flex;align-items:center;gap:9px;width:100%;text-align:left;border:0;background:none;border-radius:8px;padding:6px 8px;min-height:38px;font-size:15px}
+.li:hover{background:var(--line)}
+.li span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.li small{margin-left:auto;color:var(--mute);font-size:13px;white-space:nowrap;padding-left:8px}
+aside .note{margin:4px 0 0;font-size:15px}
+aside .foot{margin-top:22px;font-size:13px;color:var(--mute)}
+
+@media (max-width:860px){
+  main{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) auto}
+  aside{border-left:0;border-top:1px solid var(--line);max-height:36vh}
+  .brand span{display:none}
+}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><circle cx="12" cy="3.5" r="1.8"/><circle cx="12" cy="20.5" r="1.8"/><circle cx="3.5" cy="12" r="1.8"/><circle cx="20.5" cy="12" r="1.8"/><path d="M12 5.3v3.5M12 15.2v3.5M5.3 12h3.5M15.2 12h3.5"/></svg>
+    <b>Plexus</b><span>entity graph prototype</span>
+  </div>
+  <div class="search">
+    <input id="q" type="search" placeholder="Search people, products, epics…   Ctrl K" autocomplete="off" aria-label="Search entities" aria-controls="res">
+    <ul id="res" class="res" role="listbox" hidden></ul>
+  </div>
+  <button id="bbtn" class="bt" aria-haspopup="dialog">Browse all</button>
+  <div class="seg" id="views" role="group" aria-label="View">
+    <button data-v="focus" aria-pressed="true">Focus</button>
+    <button data-v="map" aria-pressed="false">Map</button>
+    <button data-v="3d" aria-pressed="false">3D layers</button>
+  </div>
+  <label class="tog"><input type="checkbox" id="adv"> Advanced</label>
+</header>
+<main>
+  <section id="stage" aria-label="Graph">
+    <svg id="edges" aria-hidden="true"></svg>
+    <svg id="peekE" aria-hidden="true"></svg>
+    <div id="labels" aria-hidden="true"></div>
+    <div id="nodes"></div>
+    <div id="peekN"></div>
+    <div id="map" hidden>
+      <div id="mapbar">
+        <div class="seg" id="mapmode" role="group" aria-label="Depth"><button data-m="1" aria-pressed="false">Direct links</button><button data-m="2" aria-pressed="true">Two steps</button></div>
+        <div class="search"><input id="pq" type="search" placeholder="How is it connected to…" autocomplete="off" aria-label="Find connection to another entity" aria-controls="pres"><ul id="pres" class="res" role="listbox" hidden></ul></div>
+        <button id="pbrowse" class="bt" aria-haspopup="dialog">Pick from list</button>
+        <button id="pclear" hidden>Clear route</button>
+      </div>
+      <div id="mapsc"><div id="mapin"><svg id="medges" aria-hidden="true"></svg><div id="mnodes"></div></div></div>
+    </div>
+    <canvas id="c3" hidden aria-label="3D layered graph"></canvas>
+    <div id="lay" hidden>
+      <input id="lq" type="search" placeholder="Find in layers…" autocomplete="off" aria-label="Find an entity in the layers">
+      <div id="lyl"></div>
+      <ul id="lres"></ul>
+    </div>
+    <div id="crumbs"><button id="back" disabled>← Back</button><span id="trail"></span></div>
+    <p id="hint"></p>
+  </section>
+  <aside id="panel">
+    <details id="legend" open><summary>How to read this view</summary><div id="legb"></div></details>
+    <div id="pinfo" aria-live="polite"></div>
+  </aside>
+</main>
+<div id="browse" hidden role="dialog" aria-modal="true" aria-labelledby="bt">
+  <div class="bx">
+    <div class="bh"><h2 id="bt">Browse all entities</h2><input id="bq" type="search" placeholder="Filter the list…" autocomplete="off" aria-label="Filter entities"><button id="bclose" aria-label="Close">✕</button></div>
+    <div id="bcols"></div>
+  </div>
+</div>
+
+<script>
+{
+const D = document.documentElement;
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+/* ---------- types, layers, link labels ---------- */
+const TY = {dept:['Department',0],employee:['Employee',1],project:['Project',2],epic:['Epic / milestone',2],product:['Product',3],component:['Component',3],domain:['Subject area',4],env:['Platform',4],client:['Client',5]};
+const LAYERS = ['Organisation','People','Projects and epics','Products and components','Subject areas and platforms','Clients'];
+const LBL = {supports:['Supports','Supported by'],knows:['Knows','Known by'],works:['Works on','Team'],changes:['Changes','Changed by'],runs:['Runs on','Runs here'],area:['Subject area','Components'],uses:['Uses','Used by'],client:['Projects','Client'],target:['Target platform','Targeted by'],covers:['Covers','Covered by'],needs:['Needs','Needed for']};
+const SRC = {dept:'HR org structure',employee:'HR / LDAP · Jira · GitLab',product:'Corporate DB · products',component:'Corporate DB · Jira component · GitLab repository',domain:'Confluence space',env:'Corporate DB · platforms',project:'Jira project',epic:'Jira',client:'Corporate DB · CRM'};
+const P = 'fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"';
+const ICON = {
+  dept:'<path d="M3 14V3h6v11M9 7h4v7M5 5.5h2M5 8.5h2M5 11.5h2M2 14h12"/>',
+  employee:'<circle cx="8" cy="5" r="3"/><path d="M2.5 14c.8-3 3-4.5 5.5-4.5s4.7 1.5 5.5 4.5"/>',
+  project:'<path d="M3.5 14V2M3.5 2.5h9l-2 3 2 3h-9"/>',
+  epic:'<path d="M8 1.5 14.5 8 8 14.5 1.5 8z"/>',
+  product:'<path d="M8 1.5 14 4.5v7L8 14.5 2 11.5v-7zM2 4.5l6 3 6-3M8 7.5v7"/>',
+  component:'<path d="M5 2h6l3 6-3 6H5L2 8z"/>',
+  domain:'<path d="M2 3h4c1.2 0 2 .7 2 1.8V14c0-.8-.7-1.3-1.6-1.3H2zM14 3h-4c-1.2 0-2 .7-2 1.8V14c0-.8.7-1.3 1.6-1.3H14z"/>',
+  env:'<ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v8c0 1.1 2.2 2 5 2s5-.9 5-2V4M3 8c0 1.1 2.2 2 5 2s5-.9 5-2"/>',
+  client:'<path d="M2 5h12v8.5H2zM6 5V3h4v2M2 9h12"/>'
+};
+const svgIcon = t => `<svg viewBox="0 0 16 16" ${P}>${ICON[t]}</svg>`;
+
+/* ---------- sample data (fictional company) ---------- */
+const NODES = `co|dept|Northstar Software|Company|
+dev|dept|Development|Department|co
+sup|dept|Customer support|Department|co
+qa|dept|Quality assurance|Department|co
+pmo|dept|Project office|Department|co
+tcore|dept|Core platform team|Team|dev
+tbill|dept|Billing team|Team|dev
+tcrm|dept|CRM team|Team|dev
+tdata|dept|Data team|Team|dev
+e1|employee|Anna Sokolova|Head of development|dev
+e2|employee|Ivan Petrov|Lead developer, billing|tbill
+e3|employee|Maria Chen|Senior developer|tbill
+e4|employee|Dmitry Volkov|Oracle DBA|tcore
+e5|employee|Elena Kuznetsova|PostgreSQL engineer|tcore
+e6|employee|Sergey Orlov|Developer|tbill
+e7|employee|Olga Novikova|Business analyst, telecom|pmo
+e8|employee|Pavel Smirnov|Project manager|pmo
+e9|employee|Tatiana Morozova|QA lead|qa
+e10|employee|Alexei Fedorov|Support engineer, L2|sup
+e11|employee|Nina Pavlova|Support engineer, L3|sup
+e12|employee|Leonid Lebedev|CRM team lead|tcrm
+e13|employee|Kate Ivanova|Frontend developer|tcrm
+e14|employee|Roman Egorov|Data engineer|tdata
+e15|employee|Yulia Kozlova|Technical writer|pmo
+e16|employee|Artem Zaitsev|Developer|tcore
+e17|employee|Irina Belova|QA engineer|qa
+e18|employee|Boris Titov|Head of support|sup
+pbill|product|Billing Suite|Product|
+pcrm|product|CRM Hub|Product|
+pgw|product|Data Gateway|Product|
+prep|product|Reporting Studio|Product|
+ctar|component|Tariff Engine|Component|pbill
+ctax|component|Tax rules|Module|ctar
+cdisc|component|Discounts|Module|ctar
+crat|component|Rating|Component|pbill
+cinv|component|Invoicing|Component|pbill
+cpay|component|Payments|Component|pbill
+creg|component|Customer registry|Component|pcrm
+ccc|component|Contact center|Component|pcrm
+ccmp|component|Campaigns|Component|pcrm
+cetl|component|ETL core|Component|pgw
+ccon|component|Connectors|Component|pgw
+csch|component|Scheduler|Component|pgw
+crd|component|Report designer|Component|prep
+cexp|component|Export service|Component|prep
+dtel|domain|Telecom billing|Subject area|
+dtar|domain|Tariffication|Section|dtel
+dtax|domain|Taxation|Section|dtel
+dcus|domain|Customer management|Subject area|
+dint|domain|Data integration|Subject area|
+dfin|domain|Financial reporting|Subject area|
+xdb|env|DBMS|Platform group|
+xora|env|Oracle 19c|DBMS|xdb
+xpg|env|PostgreSQL 15|DBMS|xdb
+jpg|project|PostgreSQL port 2027|Jira project PGP|
+jnw|project|Northwind rollout|Jira project NWR|
+jsup|project|Support 2026–27|Jira project SUP|
+jperf|project|Rating performance|Jira project RPF|
+ep1|epic|Port Tariff Engine to PG|Epic PGP-12|jpg
+ep2|epic|Port Invoicing to PG|Epic PGP-31|jpg
+ep3|epic|PG regression matrix|Epic PGP-40|jpg
+ep4|epic|Northwind tariff plans|Epic NWR-7|jnw
+ep5|epic|Northwind CRM integration|Epic NWR-15|jnw
+ep6|epic|Go-live, March 2027|Milestone NWR-M1|jnw
+ep7|epic|Rating batch speed-up|Epic RPF-3|jperf
+knw|client|Northwind Telecom|Client|
+kbb|client|Bluebay Energy|Client|
+kar|client|Arcadia Bank|Client|`;
+
+/* src dst type [confidence% when inferred from GitLab / Jira activity] */
+const EDGES = `ctar xora runs|ctar xpg runs|ctax xora runs|cdisc xora runs|crat xora runs|cinv xora runs|cinv xpg runs|cpay xora runs|creg xpg runs|creg xora runs|ccc xpg runs|ccmp xpg runs|cetl xpg runs|ccon xpg runs|csch xpg runs|crd xpg runs|cexp xpg runs
+|ctar dtar area|ctax dtax area|cdisc dtar area|crat dtar area|cinv dfin area|cpay dfin area|creg dcus area|ccc dcus area|ccmp dcus area|cetl dint area|ccon dint area|csch dint area|crd dfin area|cexp dfin area
+|e2 ctar supports|e2 crat supports|e3 cinv supports|e3 ctax supports|e6 cpay supports|e6 cdisc supports|e11 ctar supports|e11 cinv supports|e10 pbill supports|e10 pcrm supports|e12 creg supports|e12 ccmp supports|e13 ccc supports|e13 crd supports|e14 cetl supports|e14 ccon supports|e14 cexp supports|e16 csch supports
+|e4 xora knows|e5 xpg knows|e16 xpg knows|e2 dtar knows|e2 xora knows|e7 dtel knows|e7 dtax knows|e3 dfin knows|e12 dcus knows|e14 dint knows|e11 xora knows 78|e3 xpg knows 64|e6 xpg knows 71|e13 dfin knows 58|e9 dtar knows 61
+|e8 jpg works|e8 jnw works|e1 jpg works|e15 jpg works|e2 ep1 works|e5 ep1 works|e3 ep2 works|e5 ep2 works|e9 ep3 works|e17 ep3 works|e7 ep4 works|e6 ep4 works|e12 ep5 works|e13 ep5 works|e2 ep7 works|e16 ep7 works|e4 ep7 works|e10 jsup works|e11 jsup works|e18 jsup works
+|ep1 ctar changes|ep1 ctax changes|ep1 cdisc changes|ep2 cinv changes|ep3 xpg target|jpg xpg target|knw xpg target|ep4 ctar changes|ep4 cdisc changes|ep5 creg changes|ep5 ccon changes|ep7 crat changes
+|jsup pbill covers|jsup pcrm covers|jsup pgw covers|ep6 ep4 needs|ep6 ep5 needs
+|knw pbill uses|knw pcrm uses|kbb pbill uses|kbb prep uses|kar pcrm uses|kar pgw uses|kar prep uses|knw jnw client|kbb xora runs|kar xora runs`;
+
+const NOTES = {
+  ctar:'Core rating rules engine. PL/SQL packages are being ported to PL/pgSQL under PGP-12; Oracle stays the reference build until go-live.',
+  csch:'Only one maintainer. Knowledge transfer to the Data team is planned for Q1.',
+  e2:'Go-to person for tariff logic and Oracle-specific defects. Reviews every merge request in billing/tariff-engine.',
+  jpg:'Goal: every Billing Suite component certified on PostgreSQL 15 by the end of 2027.',
+  ep6:'Needs both Northwind epics closed. Gate review on 1 March 2027.',
+  dtar:'Confluence space BILL-DOM: tariff plans, rounding rules, roaming zones.',
+  knw:'Moving from Oracle to PostgreSQL as part of the rollout.'
+};
+
+const N = {}, E = [], ADJ = {};
+const rows = NODES.trim().split('\n').map(l => l.split('|'));
+rows.forEach(([id,type,title,sub]) => { N[id] = {id,type,title,sub,par:[],ch:[],lat:[]}; ADJ[id] = new Set(); });
+const link = (s,d,t,c) => { E.push({s,d,t,c}); ADJ[s].add(d); ADJ[d].add(s); };
+rows.forEach(([id,,,,par]) => par && par.split(',').forEach(p => { N[id].par.push(p); N[p].ch.push(id); link(p,id,'parent',0); }));
+EDGES.replace(/\n/g,'').split('|').forEach(x => {
+  const [s,d,t,c] = x.trim().split(' '); const cf = c ? +c : 0;
+  N[s].lat.push({id:d,t,dir:0,c:cf}); N[d].lat.push({id:s,t,dir:1,c:cf}); link(s,d,t,cf);
+});
+
+/* ---------- state ---------- */
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let focus = 'ctar', view = 'focus', adv = false, hov = null;
+const hist = [];
+const store = {get(){try{return JSON.parse(localStorage.getItem('plexus')||'{}')}catch(e){return {}}},set(v){try{localStorage.setItem('plexus',JSON.stringify(v))}catch(e){}}};
+const snap = () => ({focus,view,adv,mode:mp.mode,target:mp.target});
+const save = () => store.set(snap());
+
+const stage = $('stage'), nodesEl = $('nodes'), edgesEl = $('edges'), labelsEl = $('labels');
+const recs = new Map();
+let anim = 0;
+
+/* ---------- Focus (plex) layout ---------- */
+function plex(f, W, H) {
+  const n = N[f], seen = new Set([f]), out = [], lab = [];
+  const take = a => a.filter(i => !seen.has(i) && (seen.add(i), true));
+  const Pa = take(n.par), Ch = take(n.ch);
+  const groups = {};
+  n.lat.forEach(l => { if (seen.has(l.id)) return; seen.add(l.id); const k = LBL[l.t][l.dir]; (groups[k] = groups[k] || []).push(l); });
+  const Si = take(n.par.flatMap(p => N[p].ch)).slice(0, 12);
+  const narrow = W < 640, cx = W / 2, cy = H / 2;
+  out.push({id:f, x:cx, y:cy, r:'focus'});
+  const aw = W * (narrow ? .5 : .42), slot = narrow ? 118 : 168, per = Math.max(1, Math.floor(aw / slot)), rh = 46;
+  const row = (ids, y0, dir, r) => ids.forEach((id, i) => {
+    const ri = Math.floor(i / per), inRow = Math.min(per, ids.length - ri * per), k = i % per;
+    const sp = Math.min(slot * 1.1, aw / Math.max(inRow - 1, 1));
+    out.push({id, x: cx + (k - (inRow - 1) / 2) * sp, y: y0 + dir * ri * rh, r});
+  });
+  const pr = Math.ceil(Pa.length / per), cr = Math.ceil(Ch.length / per);
+  row(Pa, Math.max(H * .17, 64 + (pr - 1) * rh), -1, 'par');
+  row(Ch, Math.min(H * .8, H - 48 - (cr - 1) * rh), 1, 'ch');
+  const col = (items, x, depth) => {
+    const c = items.length; if (!c) return;
+    const top = 64, bot = H - 40;
+    const step = Math.min(44, (bot - top) / Math.max(c - 1, 1));
+    if (step < 30 && !narrow && !depth) { const h = Math.ceil(c / 2); col(items.slice(0, h), x - W * .066, 1); col(items.slice(h), x + W * .066, 1); return; }
+    const y0 = Math.max(top, (top + bot) / 2 - (c - 1) * step / 2);
+    items.forEach((it, i) => { const y = y0 + i * step; it.label ? lab.push({t:it.label, x, y}) : out.push({...it, x, y}); });
+  };
+  const left = [];
+  Object.entries(groups).forEach(([k, ls]) => { left.push({label:`${k} · ${ls.length}`}); ls.forEach(l => left.push({id:l.id, r:'jump', t:l.t, c:l.c})); });
+  const lx = narrow ? W * .2 : Math.max(118, W * .16);
+  col(left, lx, 0);
+  col(Si.length ? [{label:'Siblings'}, ...Si.map(id => ({id, r:'sib'}))] : [], W - lx, 0);
+  return {out, lab};
+}
+
+const nodeHTML = n => `<span class="ic">${svgIcon(n.type)}</span><span class="tx"><span class="l">${esc(n.title)}</span><small>${esc(TY[n.type][0] === n.sub || !n.sub ? TY[n.type][0] : TY[n.type][0] + ' · ' + n.sub)}</small></span>`;
+
+function renderPlex(instant) {
+  const W = stage.clientWidth, H = stage.clientHeight;
+  if (!W || !H) return;
+  stage.style.setProperty('--nw', (W < 640 ? 112 : Math.min(176, Math.max(120, W * .13))) + 'px');
+  const {out, lab} = plex(focus, W, H);
+  closePeek();
+  const shown = new Set(out.map(o => o.id));
+  const o = recs.get(focus) || {x: W / 2, y: H / 2};
+  const ox = o.x, oy = o.y;
+  recs.forEach(r => r.leave = true);
+  out.forEach(it => {
+    let r = recs.get(it.id);
+    if (!r) {
+      const el = document.createElement('button');
+      el.className = 'n t-' + N[it.id].type; el.dataset.id = it.id; el.innerHTML = nodeHTML(N[it.id]) + '<span class="bd" title="Show its other links"></span>';
+      el.title = N[it.id].title;
+      nodesEl.append(el);
+      r = {el, x: ox, y: oy, o: 0}; recs.set(it.id, r);
+    }
+    Object.assign(r, {leave:false, role:it.r, et:it.t, ec:it.c, sx:r.x, sy:r.y, so:r.o, tx:it.x, ty:it.y, to:1});
+    r.el.classList.toggle('focus', it.r === 'focus');
+    r.el.classList.remove('out'); r.el.tabIndex = 0;
+  });
+  recs.forEach(r => { if (r.leave) { Object.assign(r, {sx:r.x, sy:r.y, so:r.o, tx:r.x, ty:r.y, to:0}); r.el.classList.add('out'); r.el.tabIndex = -1; } });
+  /* +N badge: links of each card that are not on screen */
+  recs.forEach((r, id) => { if (!r.leave && id !== focus) { const k = [...ADJ[id]].filter(x => !shown.has(x)).length; r.el.querySelector('.bd').textContent = k ? '+' + k : ''; } });
+  recs.forEach(r => { r.w = r.el.offsetWidth; r.h = r.el.offsetHeight; });
+  labelsEl.innerHTML = lab.map(l => `<div class="gl" style="transform:translate(${l.x}px,${l.y}px) translate(-50%,-50%)">${esc(l.t)}</div>`).join('');
+  const dur = instant || reduce ? 0 : 360, t0 = performance.now();
+  cancelAnimationFrame(anim);
+  const step = now => {
+    const k = dur ? Math.min(1, (now - t0) / dur) : 1, e = 1 - (1 - k) ** 3;
+    recs.forEach(r => {
+      r.x = r.sx + (r.tx - r.sx) * e; r.y = r.sy + (r.ty - r.sy) * e; r.o = r.so + (r.to - r.so) * e;
+      r.el.style.transform = `translate(${r.x.toFixed(1)}px,${r.y.toFixed(1)}px) translate(-50%,-50%)`;
+      r.el.style.opacity = r.o.toFixed(3);
+    });
+    drawEdges();
+    if (k < 1) anim = requestAnimationFrame(step);
+    else recs.forEach((r, id) => { if (r.leave) { r.el.remove(); recs.delete(id); } });
+  };
+  step(t0);
+}
+
+function edgePath(r, f) {
+  let x0, y0, x1, y1, vert;
+  if (r.role === 'par') { x0 = f.x; y0 = f.y - f.h / 2; x1 = r.x; y1 = r.y + r.h / 2; vert = true; }
+  else if (r.role === 'ch') { x0 = f.x; y0 = f.y + f.h / 2; x1 = r.x; y1 = r.y - r.h / 2; vert = true; }
+  else if (r.role === 'jump') { x0 = f.x - f.w / 2; y0 = f.y; x1 = r.x + r.w / 2; y1 = r.y; }
+  else { x0 = f.x + f.w / 2; y0 = f.y; x1 = r.x - r.w / 2; y1 = r.y; }
+  const m = vert ? (y0 + y1) / 2 : (x0 + x1) / 2, q = v => v.toFixed(1);
+  return vert ? `M${q(x0)} ${q(y0)}C${q(x0)} ${q(m)} ${q(x1)} ${q(m)} ${q(x1)} ${q(y1)}` : `M${q(x0)} ${q(y0)}C${q(m)} ${q(y0)} ${q(m)} ${q(y1)} ${q(x1)} ${q(y1)}`;
+}
+
+function drawEdges() {
+  const f = recs.get(focus); if (!f) return;
+  let s = '';
+  if (adv) {
+    E.forEach(e => {
+      if (e.s === focus || e.d === focus) return;
+      const a = recs.get(e.s), b = recs.get(e.d);
+      if (!a || !b || a.leave || b.leave) return;
+      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2, dx = b.x - a.x, dy = b.y - a.y;
+      const cxp = mx - dy * .18, cyp = my + dx * .18;
+      const hl = hov && (e.s === hov || e.d === hov) ? ' hl' : '';
+      s += `<path class="x${e.c ? ' inf' : ''}${hl}" d="M${a.x.toFixed(1)} ${a.y.toFixed(1)}Q${cxp.toFixed(1)} ${cyp.toFixed(1)} ${b.x.toFixed(1)} ${b.y.toFixed(1)}" style="opacity:${Math.min(a.o, b.o).toFixed(2)}"/>`;
+    });
+  }
+  recs.forEach((r, id) => {
+    if (id === focus || r.leave) return;
+    const cls = (r.role === 'sib' ? 'sib' : '') + (r.ec ? ' inf' : '') + (hov === id ? ' hl' : '');
+    s += `<path class="${cls}" d="${edgePath(r, f)}" style="--c:var(--t-${N[id].type});opacity:${r.o.toFixed(2)}"/>`;
+  });
+  edgesEl.innerHTML = s;
+}
+
+/* ---------- Map view: columns by entity type, or a route between two entities ---------- */
+const mp = {mode:2, target:null, data:null, pm:false, el:$('map'), sc:$('mapsc'), inn:$('mapin'), sv:$('medges'), nd:$('mnodes')};
+const EK = {};
+E.forEach(e => { EK[e.s + '|' + e.d] = e; if (!EK[e.d + '|' + e.s]) EK[e.d + '|' + e.s] = e; });
+const rel = (u, v) => { const e = EK[u + '|' + v]; if (!e) return ''; return e.t === 'parent' ? (e.s === u ? 'contains' : 'part of') : LBL[e.t][e.s === u ? 0 : 1].toLowerCase(); };
+const HUB = 10;  /* entities with more links than this are shown but not expanded at the second step */
+
+function aroundData() {
+  const dist = {[focus]:0}, ids = [focus];
+  ADJ[focus].forEach(n => { dist[n] = 1; ids.push(n); });
+  let hubs = 0;
+  if (mp.mode === 2) {
+    const cand = {};
+    ids.slice(1).forEach(a => {
+      if (ADJ[a].size > HUB) { hubs++; return; }
+      ADJ[a].forEach(b => { if (!(b in dist)) (cand[b] = cand[b] || []).push(a); });
+    });
+    Object.entries(cand).sort((x, y) => y[1].length - x[1].length).slice(0, Math.max(0, 60 - ids.length)).forEach(([b]) => { dist[b] = 2; ids.push(b); });
+  }
+  const set = new Set(ids);
+  const L = E.filter(e => set.has(e.s) && set.has(e.d) && Math.abs(dist[e.s] - dist[e.d]) === 1 && !(dist[e.s] + dist[e.d] === 3 && ADJ[dist[e.s] === 1 ? e.s : e.d].size > HUB));
+  const lanes = [];
+  ids.forEach(id => { const l = TY[N[id].type][1]; (lanes[l] = lanes[l] || []).push(id); });
+  const cols = [], heads = [];
+  lanes.forEach((c, l) => { if (c) { cols.push(c); heads.push(`${LAYERS[l]} · ${c.length}`); } });
+  const n1 = ids.filter(i => dist[i] === 1).length, n2 = ids.length - n1 - 1;
+  const hint = `${N[focus].title}: ${n1} direct link${n1 === 1 ? '' : 's'}${mp.mode === 2 ? `, ${n2} more at two steps` : ''}${hubs ? ` (${hubs} busy hub${hubs > 1 ? 's' : ''} not expanded)` : ''}. Hover to trace the route, click to refocus.`;
+  return {cols, heads, L, dist, hint};
+}
+
+function pathData() {
+  const src = focus, dst = mp.target, skip = new Set(['co', 'xdb']);
+  const dist = {[src]:0}, pred = {[src]:[]}, q = [src];
+  for (let i = 0; i < q.length; i++) {
+    const u = q[i];
+    if (dst in dist && dist[u] >= dist[dst]) break;
+    if ((u !== src && skip.has(u)) || dist[u] >= 6) continue;
+    ADJ[u].forEach(v => {
+      if (!(v in dist)) { dist[v] = dist[u] + 1; pred[v] = [u]; q.push(v); }
+      else if (dist[v] === dist[u] + 1) pred[v].push(u);
+    });
+  }
+  if (!(dst in dist)) return {none:true, hint:''};
+  const on = new Set([dst]), st = [dst];
+  while (st.length) { const v = st.pop(); pred[v].forEach(u => { if (!on.has(u)) { on.add(u); st.push(u); } }); }
+  const order = [...on].sort((a, b) => dist[a] - dist[b]), cnt = {}, cols = [], L = [];
+  order.forEach(v => { cnt[v] = v === src ? 1 : pred[v].reduce((s, u) => s + (on.has(u) ? cnt[u] : 0), 0); });
+  order.forEach(v => (cols[dist[v]] = cols[dist[v]] || []).push(v));
+  order.forEach(v => pred[v].forEach(u => { if (on.has(u)) L.push({...EK[u + '|' + v], u, v}); }));
+  const heads = cols.map((c, i) => i === 0 ? 'Start' : i === cols.length - 1 ? 'Target' : `Step ${i}`);
+  const r = cnt[dst], k = dist[dst];
+  return {cols, heads, L, dist, hint:`${N[src].title} → ${N[dst].title}: ${k} step${k === 1 ? '' : 's'}, ${r} route${r === 1 ? '' : 's'} (company and DBMS group roots skipped). Hover to trace one route.`};
+}
+
+function renderMap() {
+  if (mp.target === focus) mp.target = null;
+  const pm = !!mp.target, d = pm ? pathData() : aroundData();
+  mp.data = d; mp.pm = pm;
+  mp.el.classList.remove('dim');
+  $('pclear').hidden = !pm; $('mapmode').hidden = pm;
+  document.querySelectorAll('#mapmode button').forEach(b => b.setAttribute('aria-pressed', +b.dataset.m === mp.mode));
+  if (d.none) {
+    mp.sv.innerHTML = ''; mp.inn.style.height = '200px'; mp.inn.style.width = '';
+    mp.nd.innerHTML = `<p class="empty">No connection within 6 steps between ${esc(N[focus].title)} and ${esc(N[mp.target].title)}.</p>`;
+    $('hint').textContent = ''; renderLegend(); return;
+  }
+  const {cols, heads, L} = d, nc = cols.length, W = mp.sc.clientWidth || stage.clientWidth;
+  const colW = Math.max(pm ? 220 : 196, (W - 32) / nc), rowH = 52, top = 56;
+  const nb = {};
+  L.forEach(e => { (nb[e.s] = nb[e.s] || []).push(e.d); (nb[e.d] = nb[e.d] || []).push(e.s); });
+  const maxLen = Math.max(...cols.map(c => c.length)), Y = {};
+  const place = () => cols.forEach(c => { const off = (maxLen - c.length) / 2; c.forEach((id, i) => Y[id] = off + i); });
+  cols.forEach(c => c.sort((a, b) => N[a].type.localeCompare(N[b].type) || N[a].title.localeCompare(N[b].title)));
+  place();
+  /* barycentre passes: order each column by the mean row of its neighbours, so links cross less */
+  for (let p = 0; p < 8; p++) {
+    cols.forEach(c => { const k = {}; c.forEach(id => { const ns = nb[id] || []; k[id] = ns.length ? ns.reduce((s, x) => s + Y[x], 0) / ns.length : Y[id]; }); c.sort((a, b) => k[a] - k[b]); });
+    place();
+  }
+  const X = {}, yy = id => top + Y[id] * rowH + rowH / 2;
+  cols.forEach((c, ci) => c.forEach(id => X[id] = 16 + ci * colW + colW / 2));
+  const IW = 32 + nc * colW, IH = top + maxLen * rowH + 48;
+  mp.inn.style.width = IW + 'px'; mp.inn.style.height = IH + 'px';
+  mp.nd.style.setProperty('--nw', (colW - 30) + 'px');
+  mp.nd.innerHTML = heads.map((h, ci) => `<div class="lane" style="left:${16 + ci * colW + colW / 2}px">${esc(h)}</div>`).join('') +
+    cols.flat().map(id => `<button class="n t-${N[id].type}${id === focus || (pm && id === mp.target) ? ' me' : ''}${!pm && d.dist[id] === 2 ? ' far' : ''}" data-id="${id}" title="${esc(N[id].title)}" style="transform:translate(${X[id].toFixed(1)}px,${yy(id).toFixed(1)}px) translate(-50%,-50%)">${nodeHTML(N[id])}</button>`).join('');
+  const Wd = {};
+  mp.nd.querySelectorAll('.n').forEach(b => Wd[b.dataset.id] = b.offsetWidth);
+  mp.sv.setAttribute('width', IW); mp.sv.setAttribute('height', IH);
+  const q = v => v.toFixed(1);
+  mp.sv.innerHTML = L.map(e => {
+    let a = e.s, b = e.d;
+    if (X[a] > X[b]) [a, b] = [b, a];
+    const x0 = X[a] + Wd[a] / 2, y0 = yy(a), y1 = yy(b);
+    let path, mx;
+    if (X[a] === X[b]) { const x1 = X[b] + Wd[b] / 2, bx = Math.max(x0, x1) + 40; path = `M${q(x0)} ${q(y0)}C${q(bx)} ${q(y0)} ${q(bx)} ${q(y1)} ${q(x1)} ${q(y1)}`; mx = bx - 10; }
+    else { const x1 = X[b] - Wd[b] / 2, m = (x0 + x1) / 2; path = `M${q(x0)} ${q(y0)}C${q(m)} ${q(y0)} ${q(m)} ${q(y1)} ${q(x1)} ${q(y1)}`; mx = m; }
+    const o = pm ? e.v : e.s === focus ? e.d : e.d === focus ? e.s : null;
+    const cls = (o ? 'f' : '') + (e.c ? ' inf' : '');
+    const k = `data-a="${e.s}" data-b="${e.d}"`;
+    return `<path ${k} class="${cls}"${o ? ` style="--c:var(--t-${N[o].type})"` : ''} d="${path}"/>` +
+      (pm ? `<text ${k} x="${q(mx)}" y="${q((y0 + y1) / 2 - 6)}" text-anchor="middle">${esc(rel(e.u, e.v))}</text>` : '');
+  }).join('');
+  $('hint').textContent = d.hint;
+  renderLegend();
+}
+
+function trace(id) {
+  const d = mp.data; if (!d || d.none) return;
+  const on = new Set([id]), eo = new Set();
+  const add = (a, b) => { on.add(a); on.add(b); eo.add(a + '|' + b); eo.add(b + '|' + a); };
+  let s = '';
+  if (!mp.pm) {
+    const lvl = d.dist[id];
+    if (lvl === 1) { add(focus, id); s = `${N[focus].title} · ${rel(focus, id)} · ${N[id].title}`; }
+    else if (lvl === 2) {
+      const vias = d.L.filter(e => e.s === id || e.d === id).map(e => e.s === id ? e.d : e.s).filter(v => d.dist[v] === 1);
+      vias.forEach(v => { add(focus, v); add(v, id); });
+      if (vias[0]) s = `${N[focus].title} · ${rel(focus, vias[0])} · ${N[vias[0]].title} · ${rel(vias[0], id)} · ${N[id].title}${vias.length > 1 ? `   (+${vias.length - 1} more route${vias.length > 2 ? 's' : ''})` : ''}`;
+    } else d.L.forEach(e => { if (e.s === id || e.d === id) add(e.s, e.d); });
+  } else {
+    const up = {}, dn = {};
+    d.L.forEach(e => { (up[e.v] = up[e.v] || []).push(e.u); (dn[e.u] = dn[e.u] || []).push(e.v); });
+    const walk = g => { const st = [id]; while (st.length) { const x = st.pop(); (g[x] || []).forEach(y => { if (!eo.has(x + '|' + y)) { add(x, y); st.push(y); } }); } };
+    walk(up); walk(dn);
+    const ch = [id]; let x = id;
+    while (up[x]) { x = up[x][0]; ch.unshift(x); }
+    x = id; while (dn[x]) { x = dn[x][0]; ch.push(x); }
+    s = ch.map((c, i) => (i ? ` · ${rel(ch[i - 1], c)} · ` : '') + N[c].title).join('');
+  }
+  mp.el.classList.add('dim');
+  mp.nd.querySelectorAll('.n').forEach(b => b.classList.toggle('on', on.has(b.dataset.id)));
+  mp.sv.querySelectorAll('[data-a]').forEach(p => p.classList.toggle('on', eo.has(p.dataset.a + '|' + p.dataset.b)));
+  $('hint').textContent = s || d.hint;
+}
+const untrace = () => { mp.el.classList.remove('dim'); if (mp.data) $('hint').textContent = mp.data.hint; };
+mp.nd.addEventListener('pointerover', e => { const b = e.target.closest('.n'); if (b) trace(b.dataset.id); });
+mp.nd.addEventListener('pointerout', e => { if (!(e.relatedTarget && e.relatedTarget.closest && e.relatedTarget.closest('#mnodes .n'))) untrace(); });
+mp.nd.addEventListener('focusin', e => { const b = e.target.closest('.n'); if (b) trace(b.dataset.id); });
+mp.nd.addEventListener('click', e => { const b = e.target.closest('.n'); if (b && b.dataset.id !== focus) go(b.dataset.id); });
+document.querySelectorAll('#mapmode button').forEach(b => b.addEventListener('click', () => { mp.mode = +b.dataset.m; save(); renderMap(); }));
+$('pclear').addEventListener('click', () => { mp.target = null; $('pq').value = ''; renderMap(); });
+
+/* ---------- 3D layered view (canvas, no library) ---------- */
+const cv = $('c3'), ctx = cv.getContext('2d');
+const t3 = {yaw:.7, pitch:.5, zoom:1, auto:true, raf:0, pos:{}, proj:[], drag:null, col:{}, lay:null, match:null};
+(function layout3d() {
+  let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const R = 230, SP = 92, by = {};
+  Object.values(N).forEach(n => (by[TY[n.type][1]] = by[TY[n.type][1]] || []).push(n.id));
+  Object.entries(by).forEach(([l, ids]) => ids.forEach((id, i) => {
+    const a = i / ids.length * Math.PI * 2, r = R * (.35 + rnd() * .55);
+    t3.pos[id] = {x: Math.cos(a) * r, z: Math.sin(a) * r, y: (l - 2.5) * SP, l: +l};
+  }));
+  const ids = Object.keys(N), P = t3.pos;
+  for (let it = 0; it < 320; it++) {
+    const cool = 1 - it / 320, d = {}; ids.forEach(id => d[id] = {x:0, z:0});
+    for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) {
+      const a = P[ids[i]], b = P[ids[j]]; if (a.l !== b.l) continue;
+      const dx = a.x - b.x, dz = a.z - b.z, d2 = dx * dx + dz * dz + 1, f = 2600 / d2;
+      d[ids[i]].x += dx * f; d[ids[i]].z += dz * f; d[ids[j]].x -= dx * f; d[ids[j]].z -= dz * f;
+    }
+    E.forEach(e => { const a = P[e.s], b = P[e.d], dx = b.x - a.x, dz = b.z - a.z; d[e.s].x += dx * .015; d[e.s].z += dz * .015; d[e.d].x -= dx * .015; d[e.d].z -= dz * .015; });
+    ids.forEach(id => {
+      const p = P[id], v = d[id]; v.x -= p.x * .004; v.z -= p.z * .004;
+      const m = Math.hypot(v.x, v.z), cap = 14 * cool + .5; if (m > cap) { v.x *= cap / m; v.z *= cap / m; }
+      p.x += v.x; p.z += v.z; const r = Math.hypot(p.x, p.z); if (r > R) { p.x *= R / r; p.z *= R / r; }
+    });
+  }
+})();
+
+const probe = document.createElement('span'); probe.hidden = true; document.body.append(probe);
+function readColours() {
+  const c = v => { probe.style.color = v; return getComputedStyle(probe).color; };
+  Object.keys(TY).forEach(t => t3.col[t] = c(`var(--t-${t})`));
+  t3.col.ink = c('var(--ink)'); t3.col.mute = c('var(--mute)'); t3.col.bg = c('var(--bg)'); t3.col.acc = c('var(--acc)');
+  t3.font = getComputedStyle(D).getPropertyValue('--f').trim() || 'system-ui';
+}
+
+function draw3d() {
+  const W = cv.clientWidth, H = cv.clientHeight, dpr = devicePixelRatio || 1;
+  if (!W || !H) return;
+  if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+  const C = t3.col, cyw = Math.cos(t3.yaw), syw = Math.sin(t3.yaw), cp = Math.cos(t3.pitch), sp = Math.sin(t3.pitch), dist = 900;
+  const Wv = W > 760 ? W - 270 : W, ox = Wv / 2;
+  const F = dist * Math.min(.82 * H / 640, .86 * Wv / 500) * t3.zoom, s0 = F / dist, oy = H / 2 + 14;
+  const pr = (x, y, z) => { const x1 = x * cyw - z * syw, z1 = x * syw + z * cyw, y2 = y * cp - z1 * sp, z2 = y * sp + z1 * cp, s = F / (dist + z2); return [ox + x1 * s, oy + y2 * s, z2, s]; };
+  ctx.lineJoin = 'round';
+  const Rp = 252;
+  LAYERS.forEach((name, l) => {
+    const y = (l - 2.5) * 92, cs = [[-Rp,-Rp],[Rp,-Rp],[Rp,Rp],[-Rp,Rp]].map(([x, z]) => pr(x, y, z));
+    ctx.beginPath(); cs.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath();
+    const on = t3.lay === l && !t3.hover;
+    ctx.globalAlpha = on ? .1 : .035; ctx.fillStyle = on ? C.acc : C.ink; ctx.fill();
+    ctx.globalAlpha = on ? .7 : .14; ctx.strokeStyle = on ? C.acc : C.ink; ctx.lineWidth = on ? 1.5 : 1; ctx.stroke();
+    const lp = cs.reduce((a, b) => b[0] < a[0] ? b : a);
+    ctx.globalAlpha = .9; ctx.fillStyle = C.mute; ctx.font = `13px ${t3.font}`; ctx.textAlign = 'right';
+    ctx.fillText(name, Math.max(lp[0] - 8, ctx.measureText(name).width + 8), lp[1] + 4);
+  });
+  const PP = {}; Object.keys(N).forEach(id => { const p = t3.pos[id]; PP[id] = pr(p.x, p.y, p.z); });
+  /* the hovered entity, if any, takes over as the highlighted centre: its links and neighbours' names are shown */
+  const cen = t3.hover || focus, nb = ADJ[cen];
+  ctx.globalAlpha = .1; ctx.strokeStyle = C.ink; ctx.lineWidth = 1; ctx.beginPath();
+  const hi = [];
+  E.forEach(e => { if (e.s === cen || e.d === cen) { hi.push(e); return; } const a = PP[e.s], b = PP[e.d]; ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); });
+  ctx.stroke();
+  ctx.globalAlpha = .9; ctx.lineWidth = 1.6;
+  hi.forEach(e => { const o = e.s === cen ? e.d : e.s, a = PP[e.s], b = PP[e.d]; ctx.strokeStyle = C[N[o].type]; ctx.setLineDash(e.c ? [4, 4] : []); ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); });
+  ctx.setLineDash([]);
+  const list = Object.keys(N).map(id => ({id, p:PP[id]})).sort((a, b) => b.p[2] - a.p[2]);
+  const big = {dept:5.5, product:6.5, client:5.5, project:5.5};
+  t3.proj = [];
+  /* priority: hovered entity, then hovered layer, then search matches, then the selected entity */
+  const lay = t3.hover ? null : t3.lay, mt = t3.hover || lay !== null ? null : t3.match;
+  const top = [], hv = !!t3.hover || lay !== null || !!mt;
+  const label = (n, p, r, a, font) => {
+    ctx.globalAlpha = a; ctx.font = `${font} ${t3.font}`; ctx.textAlign = 'left';
+    ctx.lineWidth = 4; ctx.strokeStyle = C.bg; ctx.strokeText(n.title, p[0] + r + 5, p[1] + 4);
+    ctx.fillStyle = C.ink; ctx.fillText(n.title, p[0] + r + 5, p[1] + 4);
+  };
+  list.forEach(({id, p}) => {
+    const n = N[id], isF = id === focus, isC = id === cen, near = lay !== null ? t3.pos[id].l === lay || isF : mt ? mt.has(id) || isF : nb.has(id) || isF || isC;
+    let r = (big[n.type] || 4) * 1.15 * p[3] / s0 * Math.sqrt(t3.zoom); if (isF || isC) r *= 1.7;
+    ctx.globalAlpha = near ? 1 : hv ? .2 : .42; ctx.fillStyle = C[n.type];
+    ctx.beginPath(); ctx.arc(p[0], p[1], r, 0, 7); ctx.fill();
+    if (isF || isC) { ctx.globalAlpha = .35; ctx.strokeStyle = C[n.type]; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(p[0], p[1], r + 4, 0, 7); ctx.stroke(); }
+    t3.proj.push({id, x:p[0], y:p[1], r});
+    /* names of the centre and its neighbours are drawn last, on top of every dot */
+    /* only highlighted (coloured) entities get a name; faded dots stay unlabelled */
+    if (near) top.push([n, p, r, isC ? '800 15px' : isF ? '700 14px' : '600 13px']);
+  });
+  top.forEach(([n, p, r, f]) => label(n, p, r, 1, f));
+  ctx.globalAlpha = 1;
+}
+function loop3d() {
+  if (view !== '3d') return;
+  if (t3.auto && !t3.hover) t3.yaw += .0018;
+  draw3d();
+  t3.raf = requestAnimationFrame(loop3d);
+}
+const pick = (x, y) => { let best = null, bd = 1e9; t3.proj.forEach(p => { const d = Math.hypot(p.x - x, p.y - y); if (d < p.r + 7 && d < bd) { bd = d; best = p.id; } }); return best; };
+cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); t3.drag = {x:e.clientX, y:e.clientY, yaw:t3.yaw, pitch:t3.pitch, moved:false}; });
+cv.addEventListener('pointermove', e => {
+  const b = cv.getBoundingClientRect(), d = t3.drag;
+  if (d) {
+    const dx = e.clientX - d.x, dy = e.clientY - d.y;
+    if (Math.abs(dx) + Math.abs(dy) > 4) { d.moved = true; t3.auto = false; }
+    t3.yaw = d.yaw + dx * .006; t3.pitch = Math.min(1.25, Math.max(.08, d.pitch + dy * .004));
+  } else { const id = pick(e.clientX - b.left, e.clientY - b.top); t3.hover = id; cv.style.cursor = id ? 'pointer' : ''; }
+});
+cv.addEventListener('pointerup', e => {
+  const d = t3.drag; t3.drag = null; if (!d || d.moved) return;
+  const b = cv.getBoundingClientRect(), id = pick(e.clientX - b.left, e.clientY - b.top);
+  if (id) { t3.auto = false; go(id); }
+});
+cv.addEventListener('pointerleave', () => { if (!t3.drag) t3.hover = null; });
+cv.addEventListener('dblclick', e => { const b = cv.getBoundingClientRect(), id = pick(e.clientX - b.left, e.clientY - b.top); if (id) { go(id, {push:false}); setView('focus'); } });
+cv.addEventListener('wheel', e => { e.preventDefault(); t3.zoom = Math.min(3, Math.max(.5, t3.zoom * Math.exp(-e.deltaY * .0012))); }, {passive:false});
+
+/* ---------- 3D layer list: hover a layer to name all its entities, search across layers ---------- */
+const layEl = $('lay'), lq = $('lq'), lres = $('lres');
+const lyItem = id => `<li><button class="li t-${N[id].type}" data-id="${id}"><i></i><span>${esc(N[id].title)}</span><small>${esc(N[id].sub)}</small></button></li>`;
+const byLayer = LAYERS.map(() => []);
+Object.values(N).forEach(n => byLayer[TY[n.type][1]].push(n.id));
+$('lyl').innerHTML = byLayer.map((ids, l) => {
+  const types = [...new Set(ids.map(id => N[id].type))];
+  const body = types.map(t => {
+    const g = ids.filter(id => N[id].type === t).sort((a, b) => N[a].title.localeCompare(N[b].title));
+    return (types.length > 1 ? `<li class="tg">${esc(TY[t][0])} · ${g.length}</li>` : '') + g.map(lyItem).join('');
+  }).join('');
+  return `<section class="ly" data-l="${l}"><button class="lh" aria-label="${esc(LAYERS[l])}, ${ids.length} entities"><span>${esc(LAYERS[l])}</span><small>${ids.length}</small></button><ul>${body}</ul></section>`;
+}).join('');
+function markLay() { layEl.querySelectorAll('[data-id]').forEach(b => b.classList.toggle('cur', b.dataset.id === focus)); }
+layEl.addEventListener('pointerover', e => {
+  const b = e.target.closest('[data-id]'), sec = e.target.closest('.ly');
+  t3.hover = b ? b.dataset.id : null;
+  t3.lay = sec ? +sec.dataset.l : null;
+});
+layEl.addEventListener('pointerleave', () => { t3.hover = null; t3.lay = null; });
+layEl.addEventListener('focusin', e => { const b = e.target.closest('[data-id]'), sec = e.target.closest('.ly'); t3.hover = b ? b.dataset.id : null; t3.lay = sec ? +sec.dataset.l : null; });
+layEl.addEventListener('click', e => {
+  const b = e.target.closest('[data-id]');
+  if (b) { t3.auto = false; go(b.dataset.id); return; }   /* same as clicking the dot */
+  const h = e.target.closest('.lh');
+  if (h) { const sec = h.parentElement, was = sec.classList.contains('open'); layEl.querySelectorAll('.ly.open').forEach(x => x.classList.remove('open')); sec.classList.toggle('open', !was); }
+});
+lq.addEventListener('input', () => {
+  const s = lq.value.trim().toLowerCase();
+  layEl.classList.toggle('q', !!s);
+  const hits = s ? Object.values(N).filter(n => (n.title + ' ' + n.sub + ' ' + TY[n.type][0]).toLowerCase().includes(s)).sort((a, b) => TY[a.type][1] - TY[b.type][1] || a.title.localeCompare(b.title)) : [];
+  t3.match = hits.length ? new Set(hits.map(n => n.id)) : null;
+  lres.innerHTML = hits.length ? hits.map(n => lyItem(n.id)).join('') : s ? '<li class="tg">No matches</li>' : '';
+  markLay();
+});
+lq.addEventListener('keydown', e => {
+  if (e.key === 'Enter') { const b = lres.querySelector('[data-id]'); if (b) b.click(); }
+  else if (e.key === 'Escape') { lq.value = ''; lq.dispatchEvent(new Event('input')); }
+});
+
+/* ---------- details panel ---------- */
+const productOf = id => { let n = N[id]; while (n && n.type !== 'product') n = N[n.par[0]]; return n; };
+function insight(n) {
+  const L = t => n.lat.filter(l => l.t === t);
+  if (n.type === 'component') {
+    const sup = L('supports').length, plat = L('runs').map(l => N[l.id].title);
+    return `<p class="ins${sup <= 1 ? ' warn' : ''}">${sup <= 1 ? '<b>Single point of failure.</b> ' : ''}${sup} ${sup === 1 ? 'person supports' : 'people support'} this${plat.length ? '. Runs on ' + esc(plat.join(' and ')) : ''}.</p>`;
+  }
+  if (n.type === 'epic') {
+    const prods = new Set(L('changes').map(l => productOf(l.id)).filter(Boolean).map(p => p.id));
+    const cl = new Set(); prods.forEach(p => N[p].lat.filter(l => l.t === 'uses').forEach(l => cl.add(N[l.id].title)));
+    return cl.size ? `<p class="ins">Impact: changes ${prods.size} product${prods.size > 1 ? 's' : ''} used by ${esc([...cl].join(', '))}.</p>` : '';
+  }
+  if (n.type === 'employee') {
+    const w = L('works').length, s = L('supports').length, k = L('knows');
+    return `<p class="ins">${w} project item${w === 1 ? '' : 's'} · supports ${s} component${s === 1 ? '' : 's'}${k.some(l => l.c) ? ' · some skills inferred from GitLab' : ''}</p>`;
+  }
+  if (n.type === 'product') {
+    const desc = []; const walk = id => N[id].ch.forEach(c => { desc.push(c); walk(c); }); walk(n.id);
+    return `<p class="ins">${desc.length} components and modules · ${L('uses').length} clients</p>`;
+  }
+  return '';
+}
+const li = (id, extra) => { const n = N[id]; return `<li><button class="li t-${n.type}" data-go="${id}"><i></i><span>${esc(n.title)}</span><small>${extra || esc(n.sub)}</small></button></li>`; };
+function renderPanel() {
+  const n = N[focus];
+  const groups = {};
+  n.lat.forEach(l => { const k = LBL[l.t][l.dir]; (groups[k] = groups[k] || []).push(l); });
+  let h = `<p class="kind">${esc(TY[n.type][0])}${n.par.length ? ' in ' + esc(n.par.map(p => N[p].title).join(', ')) : ''}</p><h2>${esc(n.title)}</h2><p class="sub">${esc(n.sub)}</p>${insight(n)}<p class="src">Source: ${esc(SRC[n.type])}</p>`;
+  if (n.par.length) h += `<h3>Parent</h3><ul>${n.par.map(id => li(id)).join('')}</ul>`;
+  if (n.ch.length) h += `<h3>Children · ${n.ch.length}</h3><ul>${n.ch.map(id => li(id)).join('')}</ul>`;
+  Object.entries(groups).forEach(([k, ls]) => { h += `<h3>${esc(k)} · ${ls.length}</h3><ul>${ls.map(l => li(l.id, l.c ? `inferred · ${l.c}%` : '')).join('')}</ul>`; });
+  h += `<h3>Notes</h3><p class="note">${esc(NOTES[n.id] || 'No notes yet.')}</p><p class="foot">Sample data: a fictional software company. Dashed links are inferred from GitLab and Jira activity.</p>`;
+  $('pinfo').innerHTML = h;
+  $('back').disabled = !hist.length;
+  $('trail').innerHTML = hist.slice(-4).map(id => `<button data-go="${id}">${esc(N[id].title)}</button>`).join(' › ');
+}
+document.addEventListener('click', e => { const b = e.target.closest('[data-go]'); if (b) go(b.dataset.go); });
+
+/* ---------- navigation ---------- */
+function go(id, {push = true} = {}) {
+  if (!N[id]) return;
+  if (push && id !== focus) { hist.push(focus); if (hist.length > 40) hist.shift(); }
+  focus = id; hov = null; save(); renderPanel(); markLay();
+  if (view === 'focus') renderPlex(false); else if (view === 'map') renderMap();
+}
+$('back').addEventListener('click', () => { if (hist.length) go(hist.pop(), {push:false}); });
+nodesEl.addEventListener('click', e => {
+  const b = e.target.closest('.n'); if (!b) return;
+  if (e.target.closest('.bd')) { clearTimeout(pkT); peek(b.dataset.id); return; }   /* badge = peek, not refocus */
+  if (b.dataset.id !== focus) go(b.dataset.id);
+});
+nodesEl.addEventListener('pointerover', e => {
+  const b = e.target.closest('.n'); const id = b ? b.dataset.id : null;
+  if (id !== hov) { hov = id; drawEdges(); }
+  clearTimeout(pkC); clearTimeout(pkT);
+  if (id && id !== focus && id !== peekId && !b.classList.contains('out')) pkT = setTimeout(() => peek(id), 260);
+});
+nodesEl.addEventListener('pointerleave', () => { clearTimeout(pkT); pkC = setTimeout(closePeek, 300); if (!peekId) { hov = null; drawEdges(); } });
+nodesEl.addEventListener('focusin', e => { const b = e.target.closest('.n'); if (b && b.dataset.id !== focus) peek(b.dataset.id); });
+
+/* ---------- peek: fan out a card's other links around it, without refocusing ---------- */
+const peekN = $('peekN'), peekE = $('peekE');
+let peekId = null, pkT = 0, pkC = 0;
+function closePeek() {
+  clearTimeout(pkC); if (!peekId) return;
+  peekId = null; peekN.innerHTML = ''; peekE.innerHTML = '';
+  stage.classList.remove('peeking'); nodesEl.querySelectorAll('.pkon').forEach(x => x.classList.remove('pkon'));
+  hov = null; drawEdges();
+}
+function peek(id) {
+  clearTimeout(pkC);
+  const r = recs.get(id), f = recs.get(focus);
+  if (!r || r.leave || !f || id === focus) return;
+  const ids = [...ADJ[id]].filter(x => !recs.has(x) || recs.get(x).leave);
+  if (!ids.length) { closePeek(); return; }
+  closePeek(); peekId = id;
+  const W = stage.clientWidth, H = stage.clientHeight, MAX = 10;
+  const show = ids.length > MAX ? ids.slice(0, MAX - 1) : ids, more = ids.length - show.length, n = show.length + (more ? 1 : 0);
+  const a0 = Math.atan2(r.y - f.y, r.x - f.x), m0 = n > 6 ? Math.ceil(n / 2) : n, pos = [];
+  for (let i = 0; i < n; i++) {
+    const ring = i < m0 ? 0 : 1, k = ring ? i - m0 : i, m = ring ? n - m0 : m0;
+    const span = Math.min(Math.PI * 1.15, m * .45), R = ring ? 175 : 108;
+    const a = a0 + (m > 1 ? (k / (m - 1) - .5) * span : 0) + (ring ? .18 : 0);
+    pos.push([Math.min(W - 80, Math.max(80, r.x + Math.cos(a) * R)), Math.min(H - 24, Math.max(24, r.y + Math.sin(a) * R))]);
+  }
+  const tr = p => `transform:translate(${p[0].toFixed(1)}px,${p[1].toFixed(1)}px) translate(-50%,-50%)`;
+  peekN.innerHTML = show.map((c, i) => `<button class="n pk t-${N[c].type}" data-id="${c}" title="${esc(N[c].title)}" style="${tr(pos[i])};animation-delay:${i * 18}ms"><span class="ic">${svgIcon(N[c].type)}</span><span class="tx"><span class="l">${esc(N[c].title)}</span><small>${esc(rel(id, c))}</small></span></button>`).join('') +
+    (more ? `<button class="n pk more" data-more="${id}" style="${tr(pos[n - 1])}">+${more} more · open</button>` : '');
+  peekE.innerHTML = pos.map((p, i) => `<path class="t-${i < show.length ? N[show[i]].type : N[id].type}" d="M${r.x.toFixed(1)} ${r.y.toFixed(1)}L${p[0].toFixed(1)} ${p[1].toFixed(1)}"/>`).join('');
+  peekN.querySelectorAll('.pk').forEach((el, i) => {
+    const hw = el.offsetWidth / 2 + 8, p = pos[i];
+    p[0] = Math.min(W - hw, Math.max(hw, p[0]));
+    el.style.transform = `translate(${p[0].toFixed(1)}px,${p[1].toFixed(1)}px) translate(-50%,-50%)`;
+  });
+  peekE.innerHTML = pos.map((p, i) => `<path class="t-${i < show.length ? N[show[i]].type : N[id].type}" d="M${r.x.toFixed(1)} ${r.y.toFixed(1)}L${p[0].toFixed(1)} ${p[1].toFixed(1)}"/>`).join('');
+  stage.classList.add('peeking'); r.el.classList.add('pkon'); f.el.classList.add('pkon');
+  hov = id; drawEdges();
+}
+peekN.addEventListener('pointerover', () => { clearTimeout(pkC); clearTimeout(pkT); });
+peekN.addEventListener('pointerout', e => { const t = e.relatedTarget; if (!(t && t.closest && (t.closest('#peekN .n') || t.closest('#nodes .n')))) pkC = setTimeout(closePeek, 300); });
+peekN.addEventListener('click', e => { const b = e.target.closest('[data-id],[data-more]'); if (b) go(b.dataset.id || b.dataset.more); });
+
+const HINT = {focus:'Click any entity to bring it to the centre. Hover a card, or tap its +N badge, to peek at its other links. Parents above, children below, related on the left, siblings on the right.', map:'', '3d':'One layer per entity type. Hover a layer in the list to name all its entities, or a dot to name everything linked to it. Drag to orbit, scroll to zoom, click to select, double-click to open in Focus.'};
+function setView(v) {
+  view = v; save();
+  document.querySelectorAll('#views button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === v));
+  const f = v === 'focus';
+  /* toggleAttribute, not .hidden: SVG elements have no .hidden property */
+  [edgesEl, labelsEl, nodesEl].forEach(el => el.toggleAttribute('hidden', !f));
+  mp.el.toggleAttribute('hidden', v !== 'map'); cv.toggleAttribute('hidden', v !== '3d'); layEl.toggleAttribute('hidden', v !== '3d');
+  layEl.style.setProperty('--sh', stage.clientHeight + 'px'); t3.lay = null; markLay();
+  $('crumbs').toggleAttribute('hidden', v === 'map');
+  t3.hover = null;
+  $('adv').parentElement.style.visibility = f ? '' : 'hidden';
+  $('hint').textContent = HINT[v];
+  renderLegend();
+  cancelAnimationFrame(t3.raf);
+  if (f) renderPlex(true); else if (v === 'map') renderMap(); else { readColours(); loop3d(); }
+}
+document.querySelectorAll('#views button').forEach(b => b.addEventListener('click', () => setView(b.dataset.v)));
+$('adv').addEventListener('change', e => { adv = e.target.checked; save(); drawEdges(); });
+
+new MutationObserver(readColours).observe(D, {attributes:true, attributeFilter:['data-theme']});
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', readColours);
+document.fonts && document.fonts.ready.then(() => { if (view === 'focus') renderPlex(true); readColours(); });
+
+/* ---------- search ---------- */
+function makeSearch(inp, list, pick) {
+  let hits = [], sel = 0;
+  const show = () => {
+    list.hidden = !hits.length;
+    list.innerHTML = hits.map((id, i) => `<li role="option" class="t-${N[id].type}" data-i="${i}" aria-selected="${i === sel}"><i></i>${esc(N[id].title)}<small>${esc(TY[N[id].type][0])}</small></li>`).join('');
+  };
+  const done = id => { inp.value = ''; hits = []; show(); inp.blur(); if (id) pick(id); };
+  inp.addEventListener('input', () => {
+    const s = inp.value.trim().toLowerCase();
+    hits = s ? Object.values(N).filter(n => (n.title + ' ' + n.sub).toLowerCase().includes(s)).slice(0, 8).map(n => n.id) : [];
+    sel = 0; show();
+  });
+  inp.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown') { sel = Math.min(hits.length - 1, sel + 1); show(); e.preventDefault(); }
+    else if (e.key === 'ArrowUp') { sel = Math.max(0, sel - 1); show(); e.preventDefault(); }
+    else if (e.key === 'Enter' && hits[sel]) done(hits[sel]);
+    else if (e.key === 'Escape') done();
+  });
+  list.addEventListener('mousedown', e => { e.preventDefault(); const li = e.target.closest('li'); if (li) done(hits[+li.dataset.i]); });
+  inp.addEventListener('blur', () => { list.hidden = true; });
+}
+const q = $('q');
+makeSearch(q, $('res'), id => go(id));
+makeSearch($('pq'), $('pres'), id => { mp.target = id === focus ? null : id; save(); renderMap(); });
+/* ---------- legend ---------- */
+const LEG = {
+  focus:[['solid','Direct link. Its colour is the type of the entity at the far end'],['dash','Inferred from GitLab or Jira activity'],['dot','Sibling: shares a parent with the centre'],['thin','Link between two neighbours (Advanced)'],['acc','Links of the card under the mouse'],['peek','Peek: other links of the hovered card']],
+  map:[['solid','Direct link to the selected entity. Colour = type at the far end'],['grey','Link at the second step'],['dash','Inferred from GitLab or Jira activity'],['acc','Route traced to the card under the mouse']],
+  route:[['solid','Route step. Colour = type of the entity it leads to'],['label','Text on each line names the link type'],['dash','Inferred from GitLab or Jira activity'],['acc','One route traced through the card under the mouse']],
+  '3d':[['grey','All other links, faint'],['solid','Links of the selected or hovered entity. Colour = type at the far end'],['dash','Inferred from GitLab or Jira activity'],['plane','Highlighted plane: the layer under the mouse in the list']]
+};
+const sample = k => {
+  const ln = (st, y) => `<line x1="2" y1="${y}" x2="36" y2="${y}" style="${st}"/>`;
+  const b = {
+    solid: ln('stroke:var(--t-employee);stroke-width:2', 2) + ln('stroke:var(--t-product);stroke-width:2', 6) + ln('stroke:var(--t-domain);stroke-width:2', 10),
+    dash: ln('stroke:var(--mute);stroke-width:1.8;stroke-dasharray:4 3', 6),
+    dot: ln('stroke:var(--edge);stroke-width:2.4;stroke-dasharray:1 5;stroke-linecap:round', 6),
+    thin: ln('stroke:var(--edge);stroke-width:1', 6),
+    grey: ln('stroke:var(--edge);stroke-width:1.8', 6),
+    acc: ln('stroke:var(--acc);stroke-width:3', 6),
+    peek: ln('stroke:var(--t-employee);stroke-width:1.8;stroke-dasharray:3 4', 6),
+    plane: '<path d="M9 1h28l-7 10H2z" style="fill:color-mix(in srgb,var(--acc) 20%,transparent);stroke:var(--acc)"/>',
+    label: ln('stroke:var(--edge);stroke-width:1.8', 6) + '<rect x="10" y="1" width="18" height="10" rx="3" style="fill:var(--panel);stroke:var(--mute)"/>'
+  }[k];
+  return `<svg viewBox="0 0 38 12" aria-hidden="true">${b}</svg>`;
+};
+function renderLegend() {
+  const key = view === 'map' ? (mp.pm ? 'route' : 'map') : view;
+  const name = {focus:'Focus', map:'Map', route:'Map, route', '3d':'3D layers'}[key];
+  $('legb').innerHTML = `<h4>Card and dot colour: entity type</h4><div class="lgt">${Object.keys(TY).map(t => `<span class="t-${t}"><i></i>${esc(TY[t][0])}</span>`).join('')}</div>` +
+    `<h4>Lines in ${name}</h4><div class="lgl">${LEG[key].map(([k, t]) => sample(k) + `<span>${esc(t)}</span>`).join('')}</div>`;
+}
+$('legend').open = store.get().legend ?? innerWidth >= 860;
+$('legend').addEventListener('toggle', () => { const v = store.get(); v.legend = $('legend').open; store.set(v); });
+
+/* ---------- browse: pick from everything available, laid out by layer ---------- */
+const bx = $('browse'), bq = $('bq');
+let bMode = 'go', bLast = null;
+$('bcols').innerHTML = LAYERS.map((name, l) => {
+  const ids = Object.values(N).filter(n => TY[n.type][1] === l).map(n => n.id);
+  const types = [...new Set(ids.map(id => N[id].type))];
+  return `<section class="bc"><h3>${esc(name)}<small>${ids.length}</small></h3>` + types.map(t => {
+    const g = ids.filter(id => N[id].type === t).sort((a, b) => N[a].title.localeCompare(N[b].title));
+    return `<div class="bg">${types.length > 1 ? `<div class="tg">${esc(TY[t][0])} · ${g.length}</div>` : ''}<ul>${g.map(id => `<li><button class="li t-${t}" data-b="${id}" title="${esc(N[id].sub)}"><i></i><span>${esc(N[id].title)}</span><small>${ADJ[id].size} links</small></button></li>`).join('')}</ul></div>`;
+  }).join('') + '</section>';
+}).join('');
+function openBrowse(mode) {
+  bMode = mode; bLast = document.activeElement;
+  $('bt').textContent = mode === 'route' ? `Connect ${N[focus].title} to…` : 'Browse all entities';
+  bx.querySelectorAll('[data-b]').forEach(b => b.classList.toggle('cur', b.dataset.b === focus));
+  bq.value = ''; filterBrowse(); bx.hidden = false; bq.focus();
+}
+function closeBrowse() { bx.hidden = true; if (bLast && bLast.focus) bLast.focus(); }
+function filterBrowse() {
+  const s = bq.value.trim().toLowerCase();
+  bx.querySelectorAll('[data-b]').forEach(b => { const n = N[b.dataset.b]; b.parentElement.hidden = !!s && !(n.title + ' ' + n.sub + ' ' + TY[n.type][0]).toLowerCase().includes(s); });
+  bx.querySelectorAll('.bg').forEach(g => g.hidden = !g.querySelector('li:not([hidden])'));
+  bx.querySelectorAll('.bc').forEach(c => c.hidden = !c.querySelector('.bg:not([hidden])'));
+}
+bq.addEventListener('input', filterBrowse);
+bq.addEventListener('keydown', e => { if (e.key === 'Enter') { const b = bx.querySelector('li:not([hidden]) [data-b]'); if (b) b.click(); } });
+bx.addEventListener('click', e => {
+  if (e.target === bx || e.target.closest('#bclose')) { closeBrowse(); return; }
+  const b = e.target.closest('[data-b]'); if (!b) return;
+  const id = b.dataset.b; bx.hidden = true;
+  if (bMode === 'route') { mp.target = id === focus ? null : id; save(); if (view !== 'map') setView('map'); else renderMap(); }
+  else go(id);
+});
+$('bbtn').addEventListener('click', () => openBrowse('go'));
+$('pbrowse').addEventListener('click', () => openBrowse('route'));
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && !bx.hidden) { closeBrowse(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); q.focus(); q.select(); }
+  else if (e.key === 'Backspace' && e.altKey) { $('back').click(); }
+});
+
+/* ---------- resize ---------- */
+let rzT = 0;
+const rz = new ResizeObserver(() => { clearTimeout(rzT); rzT = setTimeout(() => { layEl.style.setProperty('--sh', stage.clientHeight + 'px'); if (view === 'focus') renderPlex(true); else if (view === 'map') renderMap(); }, 60); });
+rz.observe(stage);
+
+/* ---------- boot ---------- */
+function start(saved) {
+  const s = Object.assign(store.get(), saved || {});
+  if (N[s.focus]) focus = s.focus;
+  if (s.mode === 1 || s.mode === 2) mp.mode = s.mode;
+  if (N[s.target]) mp.target = s.target;
+  adv = !!s.adv; $('adv').checked = adv;
+  renderPanel();
+  setView(['focus','map','3d'].includes(s.view) ? s.view : 'focus');
+}
+window.claude?.hot?.snapshot?.(snap);
+window.claude?.hot?.ready ? window.claude.hot.ready(start) : start(window.claude?.hot?.data ?? {});
+}
+</script>
+</body>
+</html>
