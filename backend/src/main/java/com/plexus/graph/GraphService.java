@@ -22,6 +22,6 @@ public class GraphService {
     }
 
     public synchronized void reload() {
-        current.set(new Graph(repo.loadNodes(), repo.loadEdges()));
+        current.set(new Graph(repo.loadNodes(), repo.loadEdges(), repo.loadAttrs()));
     }
 }

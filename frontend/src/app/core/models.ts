@@ -4,12 +4,16 @@ export interface Meta { types: Record<string, TypeInfo>; layers: string[]; links
 export interface NodeRef { id: string; type: string; title: string; sub: string; }
 /** s -> d, t = link type ("parent" = hierarchy), c = confidence (0 asserted, 1..100 inferred). */
 export interface Link { s: string; d: string; t: string; c: number; }
-export interface GraphDump { nodes: NodeRef[]; edges: Link[]; }
+/** Attribute -> values, e.g. role: ['Development', 'DevOps']. */
+export type Attrs = Record<string, string[]>;
+export interface GraphDump { nodes: NodeRef[]; edges: Link[]; attrs?: Record<string, Attrs>; }
+/** A lateral (non-hierarchy) link seen from one end: dir 0 = this end is the source. */
+export interface Lat { id: string; t: string; dir: 0 | 1; c: number; }
 
 export interface PlexItem { id: string; t: string; c: number; }
 export interface Plex {
   focus: string; parents: string[]; children: string[];
-  groups: { label: string; items: PlexItem[] }[]; siblings: string[];
+  groups: { label: string; items: PlexItem[] }[]; siblings: string[]; siblingTotal?: number;
 }
 
 export interface LinkedRef extends NodeRef { confidence: number; }

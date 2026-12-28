@@ -1,8 +1,8 @@
 import { Injectable, computed, effect, inject, signal } from '@angular/core';
 import { Api } from './api';
-import { Link, Meta, NodeRef, View } from './models';
+import { Attrs, Lat, Link, Meta, NodeRef, View } from './models';
 
-interface Saved { focus?: string; view?: View; adv?: boolean; mapMode?: 1 | 2; routeTarget?: string | null; legend?: boolean; }
+interface Saved { focus?: string; view?: View; adv?: boolean; mapMode?: 1 | 2; routeTarget?: string | null; legend?: boolean; plane?: number | null; groupBy?: Record<number, string>; }
 
 const KEY = 'plexus';
 const read = (): Saved => { try { return JSON.parse(localStorage.getItem(KEY) || '{}'); } catch { return {}; } };
@@ -21,6 +21,11 @@ export class GraphStore {
   readonly nodes = new Map<string, NodeRef>();
   edges: Link[] = [];
   readonly adj = new Map<string, Set<string>>();
+  /** Hierarchy and lateral links per entity, and attributes (roles, status, industry...). */
+  readonly par = new Map<string, string[]>();
+  readonly ch = new Map<string, string[]>();
+  readonly lat = new Map<string, Lat[]>();
+  readonly attrs = new Map<string, Attrs>();
   private readonly pair = new Map<string, Link>();
 
   readonly focus = signal('');
@@ -32,6 +37,9 @@ export class GraphStore {
   readonly hint = signal('');
   readonly browse = signal<null | 'go' | 'route'>(null);
   readonly legendOpen = signal(true);
+  /** 3D view: the layer brought forward as a plane (null = the stack), and the grouping chosen per layer. */
+  readonly plane = signal<number | null>(null);
+  readonly groupBy = signal<Record<number, string>>({});
 
   readonly routeActive = computed(() => this.view() === 'map' && !!this.routeTarget() && this.routeTarget() !== this.focus());
   readonly focusNode = computed(() => (this.version(), this.nodes.get(this.focus())));
@@ -39,7 +47,7 @@ export class GraphStore {
   constructor() {
     effect(() => {
       if (!this.ready()) return;   // never overwrite the saved state before it has been read back
-      const v: Saved = { focus: this.focus(), view: this.view(), adv: this.adv(), mapMode: this.mapMode(), routeTarget: this.routeTarget(), legend: this.legendOpen() };
+      const v: Saved = { focus: this.focus(), view: this.view(), adv: this.adv(), mapMode: this.mapMode(), routeTarget: this.routeTarget(), legend: this.legendOpen(), plane: this.plane(), groupBy: this.groupBy() };
       try { localStorage.setItem(KEY, JSON.stringify(v)); } catch { /* storage may be unavailable */ }
     });
   }
@@ -48,11 +56,14 @@ export class GraphStore {
     try {
       const [meta, g] = await Promise.all([this.api.meta(), this.api.graph()]);
       this.meta.set(meta);
-      this.nodes.clear(); this.adj.clear(); this.pair.clear();
-      g.nodes.forEach(n => { this.nodes.set(n.id, n); this.adj.set(n.id, new Set()); });
+      this.nodes.clear(); this.adj.clear(); this.pair.clear(); this.par.clear(); this.ch.clear(); this.lat.clear(); this.attrs.clear();
+      g.nodes.forEach(n => { this.nodes.set(n.id, n); this.adj.set(n.id, new Set()); this.par.set(n.id, []); this.ch.set(n.id, []); this.lat.set(n.id, []); });
+      Object.entries(g.attrs ?? {}).forEach(([id, a]) => this.nodes.has(id) && this.attrs.set(id, a));
       this.edges = g.edges.filter(e => this.nodes.has(e.s) && this.nodes.has(e.d));
       this.edges.forEach(e => {
         this.adj.get(e.s)!.add(e.d); this.adj.get(e.d)!.add(e.s);
+        if (e.t === 'parent') { this.ch.get(e.s)!.push(e.d); this.par.get(e.d)!.push(e.s); }
+        else { this.lat.get(e.s)!.push({ id: e.d, t: e.t, dir: 0, c: e.c }); this.lat.get(e.d)!.push({ id: e.s, t: e.t, dir: 1, c: e.c }); }
         if (!this.pair.has(e.s + '|' + e.d)) this.pair.set(e.s + '|' + e.d, e);
         if (!this.pair.has(e.d + '|' + e.s)) this.pair.set(e.d + '|' + e.s, e);
       });
@@ -66,6 +77,8 @@ export class GraphStore {
       if (s.mapMode === 1 || s.mapMode === 2) this.mapMode.set(s.mapMode);
       if (s.routeTarget && this.nodes.has(s.routeTarget)) this.routeTarget.set(s.routeTarget);
       this.legendOpen.set(s.legend ?? window.innerWidth >= 860);   // folded by default on phones
+      if (s.groupBy && typeof s.groupBy === 'object') this.groupBy.set(s.groupBy);
+      if (Number.isInteger(s.plane) && s.plane! >= 0 && s.plane! < meta.layers.length) this.plane.set(s.plane!);
       this.version.update(v => v + 1);
       this.ready.set(true);
     } catch (e) {

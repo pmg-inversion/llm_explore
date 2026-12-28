@@ -5,6 +5,7 @@ import com.plexus.model.Node;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -20,6 +21,15 @@ class GraphTest {
                     Edge.imported("ann", "comp", "supports"), Edge.inferred("bob", "pg", "knows", 70),
                     Edge.imported("comp", "pg", "runs"), Edge.imported("epic", "mod", "changes"),
                     Edge.imported("acme", "prod", "uses")));
+
+    @Test
+    void dumpCarriesAttributesOfKnownEntitiesOnly() {
+        Graph a = new Graph(List.of(n("ann", "employee"), n("bob", "employee")), List.of(),
+                Map.of("ann", Map.of("role", List.of("Development", "DevOps")), "ghost", Map.of("role", List.of("Testing"))));
+        assertThat(a.dump().attrs()).containsOnlyKeys("ann");
+        assertThat(a.attrs("ann").get("role")).containsExactly("Development", "DevOps");
+        assertThat(a.attrs("bob")).isEmpty();
+    }
 
     @Test
     void plexPlacesParentsChildrenLinksAndSiblings() {

@@ -6,7 +6,10 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 @Repository
 public class GraphRepository {
@@ -29,6 +32,26 @@ public class GraphRepository {
         return jdbc.sql("select src, dst, type, confidence, origin from edge order by id")
                 .query((rs, i) -> new Edge(rs.getString(1), rs.getString(2), rs.getString(3), rs.getInt(4), rs.getString(5)))
                 .list();
+    }
+
+    /** entity id -> attribute -> values, values in a stable order. */
+    public Map<String, Map<String, List<String>>> loadAttrs() {
+        Map<String, Map<String, List<String>>> out = new LinkedHashMap<>();
+        jdbc.sql("select node_id, key, value from node_attr order by node_id, key, value")
+                .query(rs -> {
+                    out.computeIfAbsent(rs.getString(1), k -> new LinkedHashMap<>())
+                            .computeIfAbsent(rs.getString(2), k -> new ArrayList<>()).add(rs.getString(3));
+                });
+        return out;
+    }
+
+    /** Replaces the values of the given attributes of an entity (other attributes stay). */
+    public void replaceAttrs(String id, Map<String, List<String>> values) {
+        values.forEach((key, vs) -> {
+            jdbc.sql("delete from node_attr where node_id = :id and key = :k").param("id", id).param("k", key).update();
+            vs.stream().distinct().forEach(v -> jdbc.sql("insert into node_attr (node_id, key, value) values (:id, :k, :v)")
+                    .param("id", id).param("k", key).param("v", v).update());
+        });
     }
 
     /** Upsert by id; people's notes are never overwritten by a sync. */

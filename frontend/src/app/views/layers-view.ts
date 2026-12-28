@@ -1,27 +1,50 @@
-import { AfterViewInit, Component, ElementRef, Injector, OnDestroy, computed, effect, inject, signal, viewChild } from '@angular/core';
+import { NgTemplateOutlet } from '@angular/common';
+import { AfterViewInit, Component, ElementRef, HostListener, Injector, OnDestroy, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
+import { Box, Group, Grouping, PC, PlaneLayout, groupingsFor, layoutPlane } from '../core/groupings';
 import { NodeRef } from '../core/models';
 import { GraphStore } from '../core/store';
 
 interface P3 { x: number; y: number; z: number; l: number; }
+type Pt = [number, number, number, number];
+
+const ease = (t: number) => t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+const MS = 650;
 
 /**
  * 3D layers: one horizontal plane per kind of entity, drawn on a 2D canvas with a hand-rolled projection
- * (no WebGL library: about 100 lines, starts instantly). The list on the right names every entity of a layer.
+ * (no WebGL library, starts instantly). The list on the right names every entity of a layer.
+ *
+ * Clicking a layer's name brings that layer forward as a flat plane: its entities are laid out in boxes
+ * by one of the layer's groupings (org structure, role, project...). An entity in several groups appears
+ * in each, and its copies are tied together under the mouse.
  */
 @Component({
   selector: 'app-layers-view',
   host: { class: 'view' },
+  imports: [NgTemplateOutlet],
   template: `
     <canvas #cv id="c3" aria-label="3D layered graph"
       (pointerdown)="down($event)" (pointermove)="move($event)" (pointerup)="up($event)"
       (pointerleave)="leaveCanvas()" (dblclick)="dbl($event)" (wheel)="wheel($event)"></canvas>
-    <div id="lay" [class.q]="!!q()" (pointerleave)="hover.set(null); lay.set(null)">
+    @if (store.plane() !== null) {
+      <div #gbar id="gbar">
+        <button id="pexit" (click)="exitPlane()" aria-label="Back to all layers">← All layers</button>
+        <b>{{ store.layers()[store.plane()!] }}</b><span>Group by</span>
+        <div class="seg" role="group" aria-label="Group by">
+          @for (g of groupings()[store.plane()!]; track g.id) {
+            <button [attr.aria-pressed]="g.id === grouping()?.id" (click)="setGrouping(g.id)">{{ g.label }}</button>
+          }
+        </div>
+      </div>
+    }
+    <div id="lay" [class.q]="!!q()" [class.pl]="store.plane() !== null" (pointerleave)="listLeave()">
       <input id="lq" type="search" placeholder="Find in layers…" autocomplete="off" aria-label="Find an entity in the layers"
              [value]="q()" (input)="q.set($any($event.target).value)" (keydown)="qKey($event)">
       <div id="lyl">
         @for (l of layerList(); track l.index) {
-          <section class="ly" [class.open]="open() === l.index" (pointerenter)="lay.set(l.index)" (focusin)="lay.set(l.index)">
-            <button class="lh" (click)="open.set(open() === l.index ? null : l.index)" [attr.aria-label]="l.name + ', ' + l.count + ' entities'">
+          <section class="ly" (pointerenter)="lay.set(l.index)" (focusin)="lay.set(l.index)">
+            <button class="lh" (click)="enterPlane(l.index)" [attr.aria-label]="l.name + ', ' + l.count + ' entities. Open as a plane'"
+                    title="Bring this layer forward and group its entities">
               <span>{{ l.name }}</span><small>{{ l.count }}</small>
             </button>
             <ul>
@@ -43,7 +66,35 @@ interface P3 { x: number; y: number; z: number; l: number; }
                       (pointerenter)="hover.set(n.id)" (click)="pick(n.id)"><i></i><span>{{ n.title }}</span><small>{{ n.sub }}</small></button></li>
         } @empty { @if (q()) { <li class="tg">No matches</li> } }
       </ul>
+      @if (plan(); as L) {
+        <div id="lyp">
+          <div class="pt"><span>{{ store.layers()[store.plane()!] }}</span><small>{{ L.total }} · {{ L.g.label.toLowerCase() }}</small></div>
+          @if (L.root.items.length) { <ul><ng-container *ngTemplateOutlet="items; context: { $implicit: L.root.items }" /></ul> }
+          @for (c of L.root.list; track c.key) { <ng-container *ngTemplateOutlet="grp; context: { $implicit: c, d: 0 }" /> }
+        </div>
+      }
     </div>
+
+    <ng-template #items let-ids>
+      @for (id of ids; track id) {
+        @if (!planeMatch() || planeMatch()!.has(id)) {
+          <li><button class="li t-{{ node(id).type }}" [class.cur]="id === store.focus()"
+                      (pointerenter)="hover.set(id)" (focus)="hover.set(id)" (click)="pickInPlane(id)">
+            <i></i><span>{{ node(id).title }}</span><small>{{ (plan()?.copies?.[id] ?? 1) > 1 ? '×' + plan()!.copies[id] : node(id).sub }}</small></button></li>
+        }
+      }
+    </ng-template>
+    <ng-template #grp let-g let-d="d">
+      @if (!planeMatch() || hasMatch(g)) {
+        <details class="pg" [open]="planeMatch() ? true : (d === 0 ? (plan()?.root?.n ?? 0) <= 160 : g.n <= 12)" [style.--d]="d">
+          <summary (click)="zoomTo(g)" (pointerenter)="hoverBox(g)">
+            @if (g.ent) { <i class="t-{{ node(g.ent).type }}"></i> }<span>{{ g.label }}</span><small>{{ g.n }}</small>
+          </summary>
+          @if (g.items.length) { <ul><ng-container *ngTemplateOutlet="items; context: { $implicit: g.items }" /></ul> }
+          @for (c of g.list; track c.key) { <ng-container *ngTemplateOutlet="grp; context: { $implicit: c, d: d + 1 }" /> }
+        </details>
+      }
+    </ng-template>
   `,
 })
 export class LayersView implements AfterViewInit, OnDestroy {
@@ -51,11 +102,21 @@ export class LayersView implements AfterViewInit, OnDestroy {
   private injector = inject(Injector);
   private host = inject(ElementRef<HTMLElement>).nativeElement as HTMLElement;
   private cvRef = viewChild.required<ElementRef<HTMLCanvasElement>>('cv');
+  private gbarRef = viewChild<ElementRef<HTMLElement>>('gbar');
 
   protected q = signal('');
-  protected open = signal<number | null>(null);
   protected hover = signal<string | null>(null);
   protected lay = signal<number | null>(null);
+  /** The laid-out plane, kept during the exit animation. */
+  protected plan = signal<PlaneLayout | null>(null);
+
+  protected groupings = computed(() => (this.store.version(), groupingsFor(this.store)));
+  protected grouping = computed<Grouping | null>(() => {
+    const l = this.store.plane();
+    if (l === null) return null;
+    const gs = this.groupings()[l] ?? [];
+    return gs.find(g => g.id === this.store.groupBy()[l]) ?? gs[0] ?? null;
+  });
 
   protected layerList = computed(() => {
     this.store.version();
@@ -70,17 +131,32 @@ export class LayersView implements AfterViewInit, OnDestroy {
     });
   });
 
+  /** Search across all layers (the stack), or within the plane's layer, attributes included. */
   protected matches = computed(() => {
     const s = this.q().trim().toLowerCase();
-    if (!s) return [];
+    if (!s || this.store.plane() !== null) return [];
     return [...this.store.nodes.values()]
       .filter(n => (n.title + ' ' + n.sub + ' ' + this.store.typeName(n.type)).toLowerCase().includes(s))
       .sort((a, b) => this.store.layer(a.type) - this.store.layer(b.type) || a.title.localeCompare(b.title));
   });
   private matchSet = computed(() => { const m = this.matches(); return m.length ? new Set(m.map(n => n.id)) : null; });
+  protected planeMatch = computed(() => {
+    const s = this.q().trim().toLowerCase(), l = this.store.plane();
+    if (!s || l === null) return null;
+    const hits = new Set<string>();
+    this.store.nodes.forEach(n => {
+      if (this.store.layer(n.type) !== l) return;
+      const a = Object.values(this.store.attrs.get(n.id) ?? {}).flat().join(' ');
+      if ((n.title + ' ' + n.sub + ' ' + a).toLowerCase().includes(s)) hits.add(n.id);
+    });
+    return hits;
+  });
 
   private pos = new Map<string, P3>();
   private proj: { id: string; x: number; y: number; r: number }[] = [];
+  private PP = new Map<string, Pt>();
+  private quads: Pt[][] = [];
+  private labs: { x0: number; x1: number; y0: number; y1: number }[] = [];
   private yaw = .7; private pitch = .5; private zoom = 1; private auto = true;
   private raf = 0;
   private drag: { x: number; y: number; yaw: number; pitch: number; moved: boolean } | null = null;
@@ -88,17 +164,57 @@ export class LayersView implements AfterViewInit, OnDestroy {
   private col: Record<string, string> = {};
   private font = 'system-ui';
   private mo?: MutationObserver;
+  private ro?: ResizeObserver;
   private readonly SP = 92;
+  private reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // plane state: transition (t 0..1), view transform, hovered box, drag
+  private pt = 0; private pdir = 0; private pt0 = 0;
+  private k = 1; private tx = 0; private ty = 0; private kfit = 1;
+  private anim: { from: { k: number; tx: number; ty: number }; to: { k: number; tx: number; ty: number }; t0: number } | null = null;
+  private hb: number | null = null;
+  private pdrag: { x: number; y: number; tx: number; ty: number; moved: boolean } | null = null;
+  private boxOf = new Map<Group, number>();
+  private tcache = new Map<string, string>();
+
+  constructor() {
+    // hovering in the list names the entity in the hint, like hovering its dot
+    effect(() => { const h = this.hover(); if (this.store.plane() !== null && !this.q()) untracked(() => this.hint(h)); });
+    effect(() => {
+      const m = this.planeMatch(), l = this.store.plane();
+      if (l === null) return;
+      untracked(() => m ? this.store.hint.set(`${m.size} match${m.size === 1 ? '' : 'es'} in ${this.store.layers()[l]}`) : this.hint());
+    });
+  }
 
   ngAfterViewInit() {
-    effect(() => { this.store.version(); this.layout(); }, { injector: this.injector });
+    effect(() => { this.store.version(); untracked(() => this.layout()); }, { injector: this.injector });
+    // (re)build the plane when the layer, the grouping or the data change; wait one frame for the toolbar to render
+    let first = true;
+    effect(() => {
+      const l = this.store.plane(), g = this.grouping(); this.store.version();
+      untracked(() => {
+        if (l === null) {
+          if (this.pt > 0 && !first) { this.pdir = -1; this.pt0 = performance.now() - (1 - this.pt) * MS; }
+          this.hint(); first = false; return;
+        }
+        if (first || this.reduce) this.pt = 1;
+        else if (this.pt < 1) { this.pdir = 1; this.pt0 = performance.now() - this.pt * MS; }
+        first = false;
+        this.auto = false;
+        requestAnimationFrame(() => { if (g) this.build(); });
+      });
+    }, { injector: this.injector });
     this.readColours();
     this.mo = new MutationObserver(() => this.readColours());
     this.mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', this.readColours);
-    this.store.hint.set('One layer per entity type. Hover a layer in the list to name all its entities, or a dot to name everything linked to it. Drag to orbit, scroll to zoom, double-click to open in Focus.');
+    let rzT = 0;
+    this.ro = new ResizeObserver(() => { clearTimeout(rzT); rzT = window.setTimeout(() => { if (this.store.plane() !== null) this.build(); }, 80); });
+    this.ro.observe(this.host);
     const loop = () => {
-      if (this.auto && !this.hovered()) this.yaw += .0018;
+      this.tick(performance.now());
+      if (this.auto && !this.hovered() && this.store.plane() === null && !this.pt) this.yaw += .0018;
       this.draw();
       this.raf = requestAnimationFrame(loop);
     };
@@ -108,9 +224,11 @@ export class LayersView implements AfterViewInit, OnDestroy {
   ngOnDestroy() {
     cancelAnimationFrame(this.raf);
     this.mo?.disconnect();
+    this.ro?.disconnect();
     matchMedia('(prefers-color-scheme: dark)').removeEventListener('change', this.readColours);
   }
 
+  protected node(id: string) { return this.store.nodes.get(id)!; }
   private hovered() { return this.hover() ?? this.canvasHover; }
 
   private readColours = () => {
@@ -123,43 +241,243 @@ export class LayersView implements AfterViewInit, OnDestroy {
     probe.remove();
   };
 
-  /** Spread each layer's entities on its plane: repulsion within a layer, springs along links, a seeded start. */
+  /**
+   * Spread each layer's entities on its plane: a sunflower start (even spacing, siblings side by side), then
+   * short-range repulsion keeps the spacing while springs pull linked entities together. Long-range
+   * repulsion would push a big layer onto its rim.
+   */
   private layout() {
-    let seed = 7;
-    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
-    const R = 230, by = new Map<number, string[]>();
-    this.store.nodes.forEach(n => { const l = this.store.layer(n.type); (by.get(l) ?? by.set(l, []).get(l)!).push(n.id); });
+    const R = 230, ids = [...this.store.nodes.keys()], ix = new Map(ids.map((id, i) => [id, i]));
+    const X = new Float64Array(ids.length), Z = new Float64Array(ids.length);
+    const by: number[][] = this.store.layers().map(() => []);
+    ids.forEach((id, i) => by[this.store.layer(this.node(id).type)]?.push(i));
+    const key = (i: number) => (this.store.par.get(ids[i])?.[0] ?? '') + '|' + this.node(ids[i]).type + '|' + this.node(ids[i]).title;
+    by.forEach(a => {
+      a.sort((p, q) => key(p) < key(q) ? -1 : 1);
+      a.forEach((i, j) => { const r = R * .96 * Math.sqrt((j + .5) / a.length), an = j * 2.399963; X[i] = Math.cos(an) * r; Z[i] = Math.sin(an) * r; });
+    });
+    const all = this.store.edges.map(e => [ix.get(e.s)!, ix.get(e.d)!] as const);
     this.pos.clear();
-    by.forEach((ids, l) => ids.forEach((id, i) => {
-      const a = i / ids.length * Math.PI * 2, r = R * (.35 + rnd() * .55);
-      this.pos.set(id, { x: Math.cos(a) * r, z: Math.sin(a) * r, y: (l - 2.5) * this.SP, l });
-    }));
-    const ids = [...this.pos.keys()], P = this.pos;
-    const iters = ids.length > 2000 ? 60 : 320;
-    for (let it = 0; it < iters; it++) {
-      const cool = 1 - it / iters, d = new Map<string, { x: number; z: number }>();
-      ids.forEach(id => d.set(id, { x: 0, z: 0 }));
-      by.forEach(lids => {
-        for (let i = 0; i < lids.length; i++) for (let j = i + 1; j < lids.length; j++) {
-          const a = P.get(lids[i])!, b = P.get(lids[j])!, dx = a.x - b.x, dz = a.z - b.z, d2 = dx * dx + dz * dz + 1, f = 2600 / d2;
-          const da = d.get(lids[i])!, db = d.get(lids[j])!;
-          da.x += dx * f; da.z += dz * f; db.x -= dx * f; db.z -= dz * f;
+    by.forEach((a, l) => {
+      const inL = new Uint8Array(ids.length); a.forEach(i => inL[i] = 1);
+      const es = all.filter(([u, v]) => inL[u] || inL[v]);
+      const s2 = R * R * Math.PI / Math.max(a.length, 1), s = Math.sqrt(s2), its = a.length > 1500 ? 40 : 150;
+      const dx_ = new Float64Array(ids.length), dz_ = new Float64Array(ids.length);
+      for (let it = 0; it < its; it++) {
+        const cool = 1 - it / its;
+        a.forEach(i => { dx_[i] = 0; dz_[i] = 0; });
+        for (let p = 0; p < a.length; p++) for (let q = p + 1; q < a.length; q++) {
+          const i = a[p], j = a[q], dx = X[i] - X[j], dz = Z[i] - Z[j], d2 = dx * dx + dz * dz + .01;
+          if (d2 > s2 * 4) continue;
+          const f = .08 * (s2 / d2 - .25);
+          dx_[i] += dx * f; dz_[i] += dz * f; dx_[j] -= dx * f; dz_[j] -= dz * f;
         }
-      });
-      this.store.edges.forEach(e => {
-        const a = P.get(e.s)!, b = P.get(e.d)!, dx = b.x - a.x, dz = b.z - a.z, da = d.get(e.s)!, db = d.get(e.d)!;
-        da.x += dx * .015; da.z += dz * .015; db.x -= dx * .015; db.z -= dz * .015;
-      });
-      ids.forEach(id => {
-        const p = P.get(id)!, v = d.get(id)!;
-        v.x -= p.x * .004; v.z -= p.z * .004;
-        const m = Math.hypot(v.x, v.z), cap = 14 * cool + .5;
-        if (m > cap) { v.x *= cap / m; v.z *= cap / m; }
-        p.x += v.x; p.z += v.z;
-        const r = Math.hypot(p.x, p.z); if (r > R) { p.x *= R / r; p.z *= R / r; }
-      });
+        for (const [u, v] of es) {
+          const dx = X[v] - X[u], dz = Z[v] - Z[u];
+          if (inL[u]) { dx_[u] += dx * .006; dz_[u] += dz * .006; }
+          if (inL[v]) { dx_[v] -= dx * .006; dz_[v] -= dz * .006; }
+        }
+        a.forEach(i => {
+          let vx = dx_[i], vz = dz_[i];
+          const m = Math.hypot(vx, vz), cap = s * .3 * cool + .2;
+          if (m > cap) { vx *= cap / m; vz *= cap / m; }
+          X[i] += vx; Z[i] += vz;
+          const r = Math.hypot(X[i], Z[i]); if (r > R) { X[i] *= R / r; Z[i] *= R / r; }
+        });
+      }
+      a.forEach(i => this.pos.set(ids[i], { x: X[i], z: Z[i], y: (l - 2.5) * this.SP, l }));
+    });
+  }
+
+  // ---------- plane ----------
+
+  protected enterPlane(l: number) {
+    if (this.store.plane() === l) return;
+    this.hover.set(null); this.lay.set(null); this.q.set(''); this.hb = null;
+    this.store.plane.set(l);
+  }
+
+  protected exitPlane() {
+    if (this.store.plane() === null) return;
+    this.q.set(''); this.hover.set(null); this.hb = null;
+    this.store.plane.set(null);
+  }
+
+  protected setGrouping(id: string) {
+    const l = this.store.plane();
+    if (l !== null) this.store.groupBy.update(g => ({ ...g, [l]: id }));
+  }
+
+  private area() {
+    const cv = this.cvRef().nativeElement, W = cv.clientWidth, H = cv.clientHeight, Wv = W > 760 ? W - 270 : W;
+    const gb = this.gbarRef()?.nativeElement;
+    return { x0: 16, y0: gb ? gb.offsetTop + gb.offsetHeight + 14 : 96, x1: Wv - 16, y1: H - 44 };
+  }
+
+  private build() {
+    const l = this.store.plane(), g = this.grouping();
+    if (l === null || !g) return;
+    const a = this.area();
+    // shelves come out taller than asked, so aim a little wider than the free area
+    const L = layoutPlane(this.store, l, g, Math.max(.8, 1.3 * (a.x1 - a.x0) / Math.max(200, a.y1 - a.y0)));
+    this.boxOf = new Map(L.boxes.map((b, i) => [b.g, i]));
+    this.plan.set(L);
+    this.fit(null, true);
+    this.hint();
+  }
+
+  private fit(b: { x: number; y: number; w: number; h: number } | null, instant: boolean) {
+    const L = this.plan(); if (!L) return;
+    const a = this.area(), r = b ?? { x: 0, y: 0, w: L.w, h: L.h };
+    const k = Math.min((a.x1 - a.x0) / Math.max(r.w, 1), (a.y1 - a.y0) / Math.max(r.h, 1), b ? 1.6 : 1.15);
+    const to = { k, tx: a.x0 + ((a.x1 - a.x0) - r.w * k) / 2 - r.x * k, ty: a.y0 + ((a.y1 - a.y0) - r.h * k) / 2 - r.y * k };
+    if (!b) this.kfit = k;
+    if (instant || this.reduce) { this.k = to.k; this.tx = to.tx; this.ty = to.ty; }
+    else this.anim = { from: { k: this.k, tx: this.tx, ty: this.ty }, to, t0: performance.now() };
+  }
+
+  protected zoomTo(g: Group) { const i = this.boxOf.get(g); if (i !== undefined) this.fit(this.plan()!.boxes[i], false); }
+  protected hoverBox(g: Group) { this.hb = this.boxOf.get(g) ?? null; this.hover.set(null); }
+  protected hasMatch(g: Group) { const m = this.planeMatch(); return !m || [...g.all].some(i => m.has(i)); }
+
+  protected listLeave() { this.hover.set(null); this.lay.set(null); this.hb = null; }
+
+  private hint(id?: string | null) {
+    const L = this.plan(), l = this.store.plane();
+    if (l === null || !L) {
+      this.store.hint.set('One layer per entity type. Click a layer\'s name, here or in the list, to bring it forward and group its entities. Hover a dot to name everything linked to it. Drag to orbit, scroll to zoom, double-click to open in Focus.');
+      return;
+    }
+    if (!id) {
+      this.store.hint.set(`${this.store.layers()[l]} grouped by ${L.g.label.toLowerCase()}: ${L.total} entities in ${L.groups} group${L.groups === 1 ? '' : 's'}. Scroll to zoom, drag to pan, click a box title to zoom into it, Esc for all layers.`);
+      return;
+    }
+    const n = this.node(id), gs = (L.by[id] ?? []).map(c => c.g.label), k: Record<string, number> = {};
+    (this.store.lat.get(id) ?? []).forEach(x => { const lb = (this.store.meta()?.links[x.t]?.[x.dir] ?? x.t).toLowerCase(); k[lb] = (k[lb] ?? 0) + 1; });
+    const links = Object.entries(k).map(([a, b]) => `${a} ${b}`).join(' · ');
+    this.store.hint.set(`${n.title}${n.sub ? ' · ' + n.sub : ''}${gs.length > 1 ? ` · in ${gs.length} groups: ${gs.join(', ')}` : ''}${links ? ' · ' + links : ''}`);
+  }
+
+  private tick(now: number) {
+    if (this.pdir) {
+      let t = Math.min(1, Math.max(0, (now - this.pt0) / MS));
+      if (this.pdir < 0) t = 1 - t;
+      this.pt = t;
+      if (t === 1 && this.pdir > 0 || t === 0 && this.pdir < 0) { if (this.pdir < 0) this.plan.set(null); this.pdir = 0; }
+    }
+    if (this.anim) {
+      const a = this.anim, u = Math.min(1, (now - a.t0) / 320), e = ease(u);
+      this.k = a.from.k + (a.to.k - a.from.k) * e; this.tx = a.from.tx + (a.to.tx - a.from.tx) * e; this.ty = a.from.ty + (a.to.ty - a.from.ty) * e;
+      if (u === 1) this.anim = null;
     }
   }
+
+  private fitText(ctx: CanvasRenderingContext2D, s: string, w: number) {
+    const key = s + '|' + Math.round(w) + '|' + ctx.font;
+    let v = this.tcache.get(key);
+    if (v === undefined) {
+      v = s;
+      if (ctx.measureText(v).width > w) { while (v.length > 1 && ctx.measureText(v + '…').width > w) v = v.slice(0, -1); v = v.length > 1 ? v + '…' : ''; }
+      if (this.tcache.size > 6000) this.tcache.clear();
+      this.tcache.set(key, v);
+    }
+    return v;
+  }
+
+  private drawPlane(ctx: CanvasRenderingContext2D, W: number, H: number) {
+    const L = this.plan(), l = L ? this.store.layers().indexOf(L.root.label) : -1;
+    if (!L) return;
+    const C = this.col, t = ease(this.pt), k = this.k, F = this.font, focus = this.store.focus();
+    const S = (x: number, y: number) => [this.tx + x * k, this.ty + y * k];
+    const a = this.area(), lit = this.quads[l];
+    const rr = (x: number, y: number, w: number, h: number, r: number) => { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); };
+    // the layer's plane flies from its place in the stack to the front and flattens
+    const end = [[a.x0 - 8, a.y0 - 8], [a.x1 + 8, a.y0 - 8], [a.x1 + 8, a.y1 + 8], [a.x0 - 8, a.y1 + 8]];
+    const q = lit ? end.map((p, i) => [lit[i][0] + (p[0] - lit[i][0]) * t, lit[i][1] + (p[1] - lit[i][1]) * t]) : end;
+    ctx.beginPath(); q.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath();
+    ctx.globalAlpha = .05; ctx.fillStyle = C['acc']; ctx.fill(); ctx.globalAlpha = .4 * (1 - t) + .12; ctx.strokeStyle = C['acc']; ctx.lineWidth = 1.2; ctx.stroke();
+    const ba = Math.max(0, (this.pt - .45) / .55);
+    const hovBox: Box | null = this.hb !== null ? L.boxes[this.hb] ?? null : null, hov = this.hovered();
+    const match = this.planeMatch();
+    const em = match ?? (hov ? new Set([hov]) : hovBox ? hovBox.g.all : null);
+    const named = match ? (match.size <= 40 ? match : new Set<string>()) : new Set(hov ? [hov] : []);
+    const near = new Set([focus, ...(this.store.adj.get(focus) ?? [])]);
+    ctx.save(); ctx.beginPath(); ctx.rect(0, (a.y0 - 10) * t, a.x1 + 12, H); ctx.clip();
+    for (const b of L.boxes) {
+      const [x, y] = S(b.x, b.y), w = b.w * k, h = b.h * k;
+      if (x > W || y > H || x + w < 0 || y + h < 0) continue;
+      const on = hovBox === b, isF = b.g.ent === focus;
+      ctx.globalAlpha = ba * (on ? .1 : .035 + Math.min(b.d, 3) * .012); ctx.fillStyle = on || isF ? C['acc'] : C['ink'];
+      rr(x, y, w, h, Math.min(10, 10 * k)); ctx.fill();
+      ctx.globalAlpha = ba * (on || isF ? .8 : .16); ctx.strokeStyle = on || isF ? C['acc'] : C['ink']; ctx.lineWidth = on || isF ? 1.5 : 1; ctx.stroke();
+      if (w < 46) continue;
+      const fs = Math.max(11.5, Math.min(13.5, 12.5 * k)), hy = y + Math.max(PC.head * k * .62, 9) + fs * .3;
+      let hx = x + Math.max(6, PC.pad * k);
+      ctx.globalAlpha = ba;
+      if (b.g.ent) { ctx.fillStyle = C[this.node(b.g.ent).type]; ctx.beginPath(); ctx.arc(hx + 4, hy - fs * .32, 4, 0, 7); ctx.fill(); hx += 13; }
+      ctx.font = `700 ${fs}px ${F}`; ctx.textAlign = 'left';
+      const cnt = ' · ' + b.g.n, cw = ctx.measureText(cnt).width, lab = this.fitText(ctx, b.g.label, w - (hx - x) - cw - 8);
+      if (!lab) continue;
+      if (PC.head * k < 18) { ctx.lineWidth = 3.5; ctx.strokeStyle = C['bg']; ctx.strokeText(lab, hx, hy); }
+      ctx.fillStyle = b.g.ent ? C['ink'] : C['mute']; ctx.fillText(lab, hx, hy);
+      const lw = ctx.measureText(lab).width;
+      ctx.font = `400 ${fs}px ${F}`; ctx.fillStyle = C['mute']; ctx.fillText(cnt, hx + lw, hy);
+    }
+    // copies of the entity under the mouse are tied together, so one person in two groups reads as one person
+    const hv = hov ? L.by[hov] : null;
+    if (hv && hv.length > 1 && this.pt === 1) {
+      ctx.globalAlpha = .75; ctx.strokeStyle = C['acc']; ctx.lineWidth = 1.5; ctx.setLineDash([5, 4]);
+      const [x0, y0] = S(hv[0].x + 9, hv[0].y + PC.ch / 2);
+      hv.slice(1).forEach(c => { const [x1, y1] = S(c.x + 9, c.y + PC.ch / 2); ctx.beginPath(); ctx.moveTo(x0, y0); ctx.quadraticCurveTo((x0 + x1) / 2, Math.min(y0, y1) - 40, x1, y1); ctx.stroke(); });
+      ctx.setLineDash([]);
+    }
+    const showAll = k >= .74 && this.pt > .85, fs = Math.max(10, Math.min(14, 12.5 * k)), r = Math.max(2.6, Math.min(5, 4.2 * k));
+    const late: [NodeRef, number, number, boolean][] = [];
+    for (const c of L.cells) {
+      const n = this.node(c.id), p3 = this.PP.get(c.id);
+      let [x, y] = S(c.x + 9, c.y + PC.ch / 2);
+      if (t < 1 && p3) { x = p3[0] + (x - p3[0]) * t; y = p3[1] + (y - p3[1]) * t; }
+      if (x < -20 || y < -20 || x > W + 20 || y > H + 20) continue;
+      const isF = c.id === focus, isN = !isF && near.has(c.id), dim = !!em && !em.has(c.id);
+      ctx.globalAlpha = dim ? .18 : 1; ctx.fillStyle = C[n.type];
+      ctx.beginPath(); ctx.arc(x, y, isF ? r * 1.5 : r, 0, 7); ctx.fill();
+      if (isF || isN || c.id === hov) {
+        ctx.globalAlpha = isF ? .45 : .7; ctx.strokeStyle = isF ? C[n.type] : C['acc']; ctx.lineWidth = isF ? 4 : 1.6;
+        ctx.beginPath(); ctx.arc(x, y, (isF ? r * 1.5 : r) + 3, 0, 7); ctx.stroke();
+      }
+      if (showAll) {
+        ctx.globalAlpha = dim ? .3 : 1; ctx.font = `${isF ? 800 : isN ? 700 : 400} ${fs}px ${F}`; ctx.fillStyle = C['ink']; ctx.textAlign = 'left';
+        const many = (L.copies[c.id] ?? 1) > 1;
+        const txt = this.fitText(ctx, n.title, (PC.cw - 22) * k - (many ? 22 : 0));
+        ctx.fillText(txt, x + r + 6, y + fs * .36);
+        if (many && txt) { const tw = ctx.measureText(txt).width; ctx.fillStyle = C['mute']; ctx.font = `600 ${fs - 1}px ${F}`; ctx.fillText(` ×${L.copies[c.id]}`, x + r + 6 + tw, y + fs * .36); }
+      } else if (this.pt > .85 && (isF || named.has(c.id))) late.push([n, x, y, isF]);
+    }
+    // zoomed out: only highlighted entities are named, on top of everything
+    late.slice(0, 80).forEach(([n, x, y, isF]) => {
+      ctx.globalAlpha = 1; ctx.font = `${isF ? 800 : 600} 12.5px ${F}`; ctx.textAlign = 'left';
+      ctx.lineWidth = 4; ctx.strokeStyle = C['bg']; ctx.strokeText(n.title, x + r + 6, y + 4); ctx.fillStyle = C['ink']; ctx.fillText(n.title, x + r + 6, y + 4);
+    });
+    ctx.restore(); ctx.globalAlpha = 1;
+  }
+
+  private planeHit(x: number, y: number): { id?: string; b?: number } | null {
+    const L = this.plan(); if (!L) return null;
+    const lx = (x - this.tx) / this.k, ly = (y - this.ty) / this.k;
+    const c = L.cells.find(c => lx >= c.x && lx < c.x + PC.cw && ly >= c.y && ly < c.y + PC.ch);
+    if (c) return { id: c.id };
+    for (let i = L.boxes.length - 1; i >= 0; i--) { const b = L.boxes[i]; if (lx >= b.x && lx < b.x + b.w && ly >= b.y && ly < b.y + PC.head) return { b: i }; }
+    return null;
+  }
+
+  /** Pans and zooms the plane so the entity can be read, if it is not already in view. */
+  private planeTo(id: string) {
+    const c = this.plan()?.by[id]; if (!c) return;
+    const a = this.area(), x = this.tx + c[0].x * this.k, y = this.ty + c[0].y * this.k;
+    if (x < a.x0 || y < a.y0 || x > a.x1 - 60 || y > a.y1 - 20 || this.k < .74) this.fit({ x: c[0].x - 260, y: c[0].y - 150, w: 520 + PC.cw, h: 300 }, false);
+  }
+
+  // ---------- drawing ----------
 
   private draw() {
     const cv = this.cvRef().nativeElement, ctx = cv.getContext('2d');
@@ -167,16 +485,18 @@ export class LayersView implements AfterViewInit, OnDestroy {
     if (!ctx || !W || !H || !this.pos.size) return;
     if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H);
+    if (this.pt === 1) { this.drawPlane(ctx, W, H); return; }
     const C = this.col, focus = this.store.focus(), hov = this.hovered();
     const cyw = Math.cos(this.yaw), syw = Math.sin(this.yaw), cp = Math.cos(this.pitch), sp = Math.sin(this.pitch), dist = 900;
     const Wv = W > 760 ? W - 270 : W, ox = Wv / 2;
     const F = dist * Math.min(.82 * H / 640, .86 * Wv / 500) * this.zoom, s0 = F / dist, oy = H / 2 + 14;
-    const pr = (x: number, y: number, z: number): [number, number, number, number] => {
+    const pr = (x: number, y: number, z: number): Pt => {
       const x1 = x * cyw - z * syw, z1 = x * syw + z * cyw, y2 = y * cp - z1 * sp, z2 = y * sp + z1 * cp, s = F / (dist + z2);
       return [ox + x1 * s, oy + y2 * s, z2, s];
     };
     ctx.lineJoin = 'round';
     const Rp = 252, layLit = hov ? null : this.lay();
+    this.quads = []; this.labs = [];
     this.store.layers().forEach((name, l) => {
       const y = (l - 2.5) * this.SP, cs = [[-Rp, -Rp], [Rp, -Rp], [Rp, Rp], [-Rp, Rp]].map(([x, z]) => pr(x, y, z));
       ctx.beginPath(); cs.forEach((p, i) => i ? ctx.lineTo(p[0], p[1]) : ctx.moveTo(p[0], p[1])); ctx.closePath();
@@ -185,13 +505,15 @@ export class LayersView implements AfterViewInit, OnDestroy {
       ctx.globalAlpha = on ? .7 : .14; ctx.strokeStyle = on ? C['acc'] : C['ink']; ctx.lineWidth = on ? 1.5 : 1; ctx.stroke();
       const lp = cs.reduce((a, b) => b[0] < a[0] ? b : a);
       ctx.globalAlpha = .9; ctx.fillStyle = C['mute']; ctx.font = `13px ${this.font}`; ctx.textAlign = 'right';
-      ctx.fillText(name, Math.max(lp[0] - 8, ctx.measureText(name).width + 8), lp[1] + 4);
+      const tw = ctx.measureText(name).width, lx = Math.max(lp[0] - 8, tw + 8);
+      ctx.fillText(name, lx, lp[1] + 4);
+      this.quads[l] = cs; this.labs[l] = { x0: lx - tw - 6, x1: lx + 6, y0: lp[1] - 12, y1: lp[1] + 10 };
     });
-    const PP = new Map<string, [number, number, number, number]>();
+    const PP = this.PP; PP.clear();
     this.pos.forEach((p, id) => PP.set(id, pr(p.x, p.y, p.z)));
     // the hovered entity, if any, takes over as the highlighted centre
     const cen = hov ?? focus, nb = this.store.adj.get(cen) ?? new Set<string>();
-    ctx.globalAlpha = .1; ctx.strokeStyle = C['ink']; ctx.lineWidth = 1; ctx.beginPath();
+    ctx.globalAlpha = Math.min(.1, .1 * Math.sqrt(200 / Math.max(1, this.store.edges.length))); ctx.strokeStyle = C['ink']; ctx.lineWidth = 1; ctx.beginPath();
     const hi = [];
     for (const e of this.store.edges) {
       if (e.s === cen || e.d === cen) { hi.push(e); continue; }
@@ -202,7 +524,7 @@ export class LayersView implements AfterViewInit, OnDestroy {
     ctx.globalAlpha = .9; ctx.lineWidth = 1.6;
     for (const e of hi) {
       const o = e.s === cen ? e.d : e.s, a = PP.get(e.s)!, b = PP.get(e.d)!;
-      ctx.strokeStyle = C[this.store.nodes.get(o)!.type]; ctx.setLineDash(e.c ? [4, 4] : []);
+      ctx.strokeStyle = C[this.node(o).type]; ctx.setLineDash(e.c ? [4, 4] : []);
       ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
     }
     ctx.setLineDash([]);
@@ -210,16 +532,16 @@ export class LayersView implements AfterViewInit, OnDestroy {
     const big: Record<string, number> = { dept: 5.5, product: 6.5, client: 5.5, project: 5.5 };
     // priority: hovered entity, then hovered layer, then search matches, then the selected entity
     const lay = hov ? null : this.lay(), mt = hov || lay !== null ? null : this.matchSet();
-    const top: [NodeRef, [number, number, number, number], number, string][] = [];
+    const top: [NodeRef, Pt, number, string][] = [];
     const dim = !!hov || lay !== null || !!mt;
     this.proj = [];
-    const label = (n: NodeRef, p: [number, number, number, number], r: number, font: string) => {
+    const label = (n: NodeRef, p: Pt, r: number, font: string) => {
       ctx.globalAlpha = 1; ctx.font = `${font} ${this.font}`; ctx.textAlign = 'left';
       ctx.lineWidth = 4; ctx.strokeStyle = C['bg']; ctx.strokeText(n.title, p[0] + r + 5, p[1] + 4);
       ctx.fillStyle = C['ink']; ctx.fillText(n.title, p[0] + r + 5, p[1] + 4);
     };
     for (const [id, p] of list) {
-      const n = this.store.nodes.get(id)!, isF = id === focus, isC = id === cen;
+      const n = this.node(id), isF = id === focus, isC = id === cen;
       const near = lay !== null ? this.pos.get(id)!.l === lay || isF : mt ? mt.has(id) || isF : nb.has(id) || isF || isC;
       let r = (big[n.type] ?? 4) * 1.15 * p[3] / s0 * Math.sqrt(this.zoom);
       if (isF || isC) r *= 1.7;
@@ -231,10 +553,15 @@ export class LayersView implements AfterViewInit, OnDestroy {
       if (near) top.push([n, p, r, isC ? '800 15px' : isF ? '700 14px' : '600 13px']);
     }
     top.forEach(([n, p, r, f]) => label(n, p, r, f));
+    // entering or leaving a plane: fade the stack out and fly the layer to the front
+    if (this.pt > 0) { ctx.globalAlpha = Math.min(1, this.pt * 1.15); ctx.fillStyle = C['bg']; ctx.fillRect(0, 0, W, H); this.drawPlane(ctx, W, H); }
     ctx.globalAlpha = 1;
   }
 
+  // ---------- input ----------
+
   protected pick(id: string) { this.auto = false; this.store.go(id); }
+  protected pickInPlane(id: string) { this.store.go(id); this.planeTo(id); }
 
   private pickAt(x: number, y: number): string | null {
     let best: string | null = null, bd = 1e9;
@@ -242,40 +569,91 @@ export class LayersView implements AfterViewInit, OnDestroy {
     return best;
   }
 
-  private at(e: MouseEvent) { const b = this.cvRef().nativeElement.getBoundingClientRect(); return this.pickAt(e.clientX - b.left, e.clientY - b.top); }
+  private xy(e: MouseEvent) { const b = this.cvRef().nativeElement.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top] as const; }
+  private labelAt(x: number, y: number) { return this.labs.findIndex(r => r && x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1); }
 
   protected down(e: PointerEvent) {
     this.cvRef().nativeElement.setPointerCapture(e.pointerId);
+    if (this.store.plane() !== null) { this.pdrag = { x: e.clientX, y: e.clientY, tx: this.tx, ty: this.ty, moved: false }; this.anim = null; return; }
     this.drag = { x: e.clientX, y: e.clientY, yaw: this.yaw, pitch: this.pitch, moved: false };
   }
 
   protected move(e: PointerEvent) {
+    const cv = this.cvRef().nativeElement, [x, y] = this.xy(e);
+    if (this.store.plane() !== null) {
+      const pd = this.pdrag;
+      if (pd) {
+        const dx = e.clientX - pd.x, dy = e.clientY - pd.y;
+        if (Math.abs(dx) + Math.abs(dy) > 4) pd.moved = true;
+        if (pd.moved) { this.tx = pd.tx + dx; this.ty = pd.ty + dy; }
+        return;
+      }
+      const h = this.pt === 1 ? this.planeHit(x, y) : null, id = h?.id ?? null, hb = h?.b ?? null;
+      if (id !== this.canvasHover || hb !== this.hb) { this.canvasHover = id; this.hb = hb; if (!this.q()) this.hint(id); }
+      cv.style.cursor = h ? 'pointer' : 'grab';
+      return;
+    }
     const d = this.drag;
     if (d) {
       const dx = e.clientX - d.x, dy = e.clientY - d.y;
       if (Math.abs(dx) + Math.abs(dy) > 4) { d.moved = true; this.auto = false; }
       this.yaw = d.yaw + dx * .006; this.pitch = Math.min(1.25, Math.max(.08, d.pitch + dy * .004));
     } else {
-      this.canvasHover = this.at(e);
-      this.cvRef().nativeElement.style.cursor = this.canvasHover ? 'pointer' : '';
+      this.canvasHover = this.pickAt(x, y);
+      cv.style.cursor = this.canvasHover || this.labelAt(x, y) >= 0 ? 'pointer' : '';
     }
   }
 
   protected up(e: PointerEvent) {
+    const [x, y] = this.xy(e);
+    if (this.store.plane() !== null) {
+      const pd = this.pdrag; this.pdrag = null;
+      if (!pd || pd.moved || this.pt < 1) return;
+      const h = this.planeHit(x, y);
+      if (h?.id) this.store.go(h.id);
+      else if (h?.b !== undefined) { const b = this.plan()!.boxes[h.b]; this.fit(b, false); if (b.g.ent) this.store.go(b.g.ent); }
+      return;
+    }
     const d = this.drag; this.drag = null;
     if (!d || d.moved) return;
-    const id = this.at(e);
-    if (id) { this.auto = false; this.store.go(id); }
+    const id = this.pickAt(x, y);
+    if (id) { this.auto = false; this.store.go(id); return; }
+    // a click on a layer's name brings that layer forward
+    const l = this.labelAt(x, y);
+    if (l >= 0) this.enterPlane(l);
   }
 
-  protected leaveCanvas() { if (!this.drag) this.canvasHover = null; }
+  protected leaveCanvas() {
+    if (!this.drag && !this.pdrag) { this.canvasHover = null; this.hb = null; if (this.store.plane() !== null && !this.q()) this.hint(); }
+  }
 
-  protected dbl(e: MouseEvent) { const id = this.at(e); if (id) { this.store.go(id); this.store.view.set('focus'); } }
+  protected dbl(e: MouseEvent) {
+    const [x, y] = this.xy(e);
+    const id = this.store.plane() !== null ? this.planeHit(x, y)?.id : this.pickAt(x, y);
+    if (id) { this.store.go(id); this.store.view.set('focus'); }
+  }
 
-  protected wheel(e: WheelEvent) { e.preventDefault(); this.zoom = Math.min(3, Math.max(.5, this.zoom * Math.exp(-e.deltaY * .0012))); }
+  protected wheel(e: WheelEvent) {
+    e.preventDefault();
+    if (this.store.plane() !== null) {
+      const [mx, my] = this.xy(e);
+      const k = Math.min(Math.max(1.5, this.kfit * 1.6), Math.max(Math.min(.25, this.kfit) * .8, this.k * Math.exp(-e.deltaY * .0015)));
+      this.anim = null; this.tx = mx - (mx - this.tx) * k / this.k; this.ty = my - (my - this.ty) * k / this.k; this.k = k;
+      return;
+    }
+    this.zoom = Math.min(3, Math.max(.5, this.zoom * Math.exp(-e.deltaY * .0012)));
+  }
 
   protected qKey(e: KeyboardEvent) {
-    if (e.key === 'Enter') { const m = this.matches()[0]; if (m) this.pick(m.id); }
-    else if (e.key === 'Escape') this.q.set('');
+    if (e.key === 'Enter') {
+      if (this.store.plane() !== null) { const m = this.planeMatch(); const id = m && [...m][0]; if (id) this.pickInPlane(id); }
+      else { const m = this.matches()[0]; if (m) this.pick(m.id); }
+    } else if (e.key === 'Escape') this.q.set('');
+  }
+
+  @HostListener('document:keydown.escape', ['$event'])
+  protected esc(e: Event) {
+    if (this.store.plane() === null || this.store.browse() || (e.target as HTMLElement)?.id === 'lq') return;
+    this.exitPlane();
   }
 }

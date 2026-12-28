@@ -27,8 +27,14 @@ public final class Graph {
     private final Map<String, Edge> byPair = new HashMap<>();
     private final Map<String, Node> byEmail = new HashMap<>();
     private final Map<String, Node> byLogin = new HashMap<>();
+    private final Map<String, Map<String, List<String>>> attrs = new LinkedHashMap<>();
 
     public Graph(Collection<Node> ns, Collection<Edge> es) {
+        this(ns, es, Map.of());
+    }
+
+    /** attrs: entity id -> attribute -> values (roles, status, industry...), see V2__node_attributes.sql. */
+    public Graph(Collection<Node> ns, Collection<Edge> es, Map<String, Map<String, List<String>>> as) {
         for (Node n : ns) {
             nodes.put(n.id(), n);
             parents.put(n.id(), new ArrayList<>());
@@ -38,6 +44,7 @@ public final class Graph {
             if (n.email() != null && !n.email().isBlank()) byEmail.put(n.email().toLowerCase(Locale.ROOT), n);
             if (n.login() != null && !n.login().isBlank()) byLogin.put(n.login().toLowerCase(Locale.ROOT), n);
         }
+        as.forEach((id, m) -> { if (nodes.containsKey(id) && !m.isEmpty()) attrs.put(id, Map.copyOf(m)); });
         for (Edge e : es) {
             if (!nodes.containsKey(e.src()) || !nodes.containsKey(e.dst()) || e.src().equals(e.dst())) continue;
             edges.add(e);
@@ -68,6 +75,8 @@ public final class Graph {
     }
 
     public Collection<Node> nodes() { return Collections.unmodifiableCollection(nodes.values()); }
+
+    public Map<String, List<String>> attrs(String id) { return attrs.getOrDefault(id, Map.of()); }
 
     public Optional<Node> byEmail(String email) {
         return email == null ? Optional.empty() : Optional.ofNullable(byEmail.get(email.toLowerCase(Locale.ROOT)));
@@ -106,7 +115,8 @@ public final class Graph {
     public GraphDump dump() {
         return new GraphDump(
                 nodes.values().stream().map(n -> new NodeRef(n.id(), n.type(), n.title(), n.sub())).toList(),
-                edges.stream().map(e -> new Link(e.src(), e.dst(), e.type(), e.confidence())).toList());
+                edges.stream().map(e -> new Link(e.src(), e.dst(), e.type(), e.confidence())).toList(),
+                Collections.unmodifiableMap(attrs));
     }
 
     public List<NodeRef> search(String q, int limit) {
@@ -135,10 +145,12 @@ public final class Graph {
             groups.computeIfAbsent(Meta.label(l.type(), l.dir()), k -> new ArrayList<>()).add(new PlexItem(l.id(), l.type(), l.confidence()));
         }
         List<String> sibs = take(parents.get(id).stream().flatMap(p -> children.get(p).stream()).toList(), seen);
-        if (sibs.size() > 12) sibs = sibs.subList(0, 12);
+        int sibTotal = sibs.size();
+        // a busy parent: keep the most-linked siblings
+        if (sibs.size() > 12) sibs = sibs.stream().sorted(Comparator.comparingInt((String s) -> -adj.get(s).size())).limit(12).toList();
         return new Plex(id, ps, cs,
                 groups.entrySet().stream().map(e -> new PlexGroup(e.getKey(), e.getValue())).toList(),
-                List.copyOf(sibs));
+                List.copyOf(sibs), sibTotal);
     }
 
     private static List<String> take(List<String> ids, Set<String> seen) {

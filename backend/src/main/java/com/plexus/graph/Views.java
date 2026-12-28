@@ -11,11 +11,13 @@ public final class Views {
 
     public record Link(String s, String d, String t, int c) {}
 
-    public record GraphDump(List<NodeRef> nodes, List<Link> edges) {}
+    /** attrs: entity id -> attribute -> values, only for entities that have attributes. */
+    public record GraphDump(List<NodeRef> nodes, List<Link> edges, Map<String, Map<String, List<String>>> attrs) {}
 
     /** Focus view: parents above, children below, lateral groups on the left, siblings on the right. */
+    /** siblingTotal: how many siblings there are; at most 12 (the most-linked) are listed. */
     public record Plex(String focus, List<String> parents, List<String> children,
-                       List<PlexGroup> groups, List<String> siblings) {}
+                       List<PlexGroup> groups, List<String> siblings, int siblingTotal) {}
 
     public record PlexGroup(String label, List<PlexItem> items) {}
 

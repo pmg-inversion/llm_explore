@@ -81,25 +81,33 @@ export class FocusView implements AfterViewInit, OnDestroy {
 
   private layout(p: Plex, W: number, H: number) {
     const out: Item[] = [], lab: { t: string; x: number; y: number }[] = [];
-    const narrow = W < 640, cx = W / 2, cy = H / 2;
+    const narrow = W < 640, cx = W / 2, cy = H / 2, nw = W < 640 ? 112 : Math.min(176, Math.max(120, W * .13));
+    const lx = narrow ? W * .2 : Math.max(118, nw + 20, W * .16);
     out.push({ id: p.focus, x: cx, y: cy, r: 'focus' });
-    const aw = W * (narrow ? .5 : .42), slot = narrow ? 118 : 168, per = Math.max(1, Math.floor(aw / slot)), rh = 46;
+    const deg = (a: string, b: string) => (this.store.adj.get(b)?.size ?? 0) - (this.store.adj.get(a)?.size ?? 0);
+    const aw = narrow ? W * .5 : Math.max(W * .42, W - 2 * lx - 220), slot = narrow ? 118 : 168, per = Math.max(1, Math.floor(aw / slot)), rh = 46;
+    // busy entities: keep what fits, most-linked first; the details panel lists everything
+    const fitRows = (ids: string[], rows: number) => ids.length <= per * rows ? ids : [...ids].sort(deg).slice(0, per * rows);
+    const chRows = Math.max(1, Math.floor((H - 64 - (cy + 74)) / rh) + 1);
     const row = (ids: string[], y0: number, dir: number, r: Role) => ids.forEach((id, i) => {
       const ri = Math.floor(i / per), inRow = Math.min(per, ids.length - ri * per), k = i % per;
       const sp = Math.min(slot * 1.1, aw / Math.max(inRow - 1, 1));
       out.push({ id, x: cx + (k - (inRow - 1) / 2) * sp, y: y0 + dir * ri * rh, r });
     });
-    const pr = Math.ceil(p.parents.length / per), cr = Math.ceil(p.children.length / per);
-    row(p.parents, Math.max(H * .17, 64 + (pr - 1) * rh), -1, 'par');
-    row(p.children, Math.min(H * .8, H - 48 - (cr - 1) * rh), 1, 'ch');
+    const pa = fitRows(p.parents, 2), chs = fitRows(p.children, chRows);
+    const pr = Math.ceil(pa.length / per), cr = Math.ceil(chs.length / per), cy0 = Math.min(H * .8, H - 64 - (cr - 1) * rh);
+    row(pa, Math.max(H * .17, 64 + (pr - 1) * rh), -1, 'par');
+    row(chs, cy0, 1, 'ch');
+    if (pa.length < p.parents.length) lab.push({ t: `Parents · ${pa.length} of ${p.parents.length}`, x: cx, y: 50 });
+    if (chs.length < p.children.length) lab.push({ t: `Children · ${chs.length} of ${p.children.length}`, x: cx, y: cy0 - 30 });
     type ColItem = { label: string } | { id: string; r: Role; t?: string; c?: number };
     const col = (items: ColItem[], x: number, depth: number) => {
       const c = items.length; if (!c) return;
       const top = 64, bot = H - 40;
       const step = Math.min(44, (bot - top) / Math.max(c - 1, 1));
-      if (step < 30 && !narrow && !depth) {
-        const h = Math.ceil(c / 2);
-        col(items.slice(0, h), x - W * .066, 1); col(items.slice(h), x + W * .066, 1);
+      if (step < 34 && !narrow && !depth) {
+        const h = Math.ceil(c / 2), dx = Math.max(W * .066, nw / 2 + 8);
+        col(items.slice(0, h), x - dx, 1); col(items.slice(h), x + dx, 1);
         return;
       }
       const y0 = Math.max(top, (top + bot) / 2 - (c - 1) * step / 2);
@@ -109,10 +117,24 @@ export class FocusView implements AfterViewInit, OnDestroy {
       });
     };
     const left: ColItem[] = [];
-    p.groups.forEach(g => { left.push({ label: `${g.label} · ${g.items.length}` }); g.items.forEach(l => left.push({ id: l.id, r: 'jump', t: l.t, c: l.c })); });
-    const lx = narrow ? W * .2 : Math.max(118, W * .16);
+    // what fits in the left columns; every group keeps at least two, the rest is shared out by size
+    const cap = (narrow ? 1 : 2) * (Math.floor((H - 104) / 34) + 1) - p.groups.length;
+    const total = p.groups.reduce((a, g) => a + g.items.length, 0), quota = new Map<string, number>();
+    if (total > cap) {
+      let room = cap;
+      p.groups.forEach(g => { const q = Math.min(g.items.length, 2); quota.set(g.label, q); room -= q; });
+      const rest = p.groups.reduce((a, g) => a + g.items.length - quota.get(g.label)!, 0);
+      p.groups.forEach(g => { const v = g.items.length - quota.get(g.label)!; quota.set(g.label, quota.get(g.label)! + Math.min(v, Math.floor(Math.max(0, room) * v / Math.max(rest, 1)))); });
+    }
+    p.groups.forEach(g => {
+      const q = quota.get(g.label) ?? g.items.length;
+      const keep = q < g.items.length ? [...g.items].sort((a, b) => deg(a.id, b.id)).slice(0, q) : g.items;
+      left.push({ label: q < g.items.length ? `${g.label} · ${q} of ${g.items.length}` : `${g.label} · ${g.items.length}` });
+      keep.forEach(l => left.push({ id: l.id, r: 'jump', t: l.t, c: l.c }));
+    });
     col(left, lx, 0);
-    col(p.siblings.length ? [{ label: 'Siblings' }, ...p.siblings.map(id => ({ id, r: 'sib' as Role }))] : [], W - lx, 0);
+    const st = p.siblingTotal ?? p.siblings.length;
+    col(p.siblings.length ? [{ label: st > p.siblings.length ? `Siblings · ${p.siblings.length} of ${st}` : 'Siblings' }, ...p.siblings.map(id => ({ id, r: 'sib' as Role }))] : [], W - lx, 0);
     return { out, lab };
   }
 
