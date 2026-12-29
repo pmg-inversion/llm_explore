@@ -72,7 +72,7 @@ export class GraphStore {
         : this.nodes.has('ctar') ? 'ctar'
         : [...this.nodes.values()].find(n => n.type === 'component')?.id ?? g.nodes[0]?.id ?? '';
       this.focus.set(start);
-      if (s.view === 'focus' || s.view === 'map' || s.view === '3d') this.view.set(s.view);
+      if (s.view === 'focus' || s.view === 'map' || s.view === '3d' || s.view === 'matrix') this.view.set(s.view);
       this.adv.set(!!s.adv);
       if (s.mapMode === 1 || s.mapMode === 2) this.mapMode.set(s.mapMode);
       if (s.routeTarget && this.nodes.has(s.routeTarget)) this.routeTarget.set(s.routeTarget);

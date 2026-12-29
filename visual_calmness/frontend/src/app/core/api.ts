@@ -1,7 +1,7 @@
 import { HttpClient } from '@angular/common/http';
 import { Injectable, inject } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
-import { Around, Details, GraphDump, Meta, Plex, Route } from './models';
+import { Around, Details, GraphDump, Meta, Plex, Rollup, Route, TaskMeta, TaskPage, TaskPlane, TaskQuery, TaskSummary } from './models';
 
 /** REST client. Focus and details answers are cached and can be prefetched on hover, so a click switches instantly. */
 @Injectable({ providedIn: 'root' })
@@ -28,6 +28,17 @@ export class Api {
   route(from: string, to: string) {
     return this.get<Route>(`/api/route?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}`);
   }
+
+  /* Jira tasks: never cached here, a sync or the time window changes them */
+  taskMeta() { return this.get<TaskMeta>('/api/tasks/meta'); }
+  rollup(win: number) { return this.get<Rollup>(`/api/tasks/rollup?window=${win}`, false); }
+  taskSummary(id: string, role: string, win: number) {
+    return this.get<TaskSummary>(`/api/tasks/summary?entity=${encodeURIComponent(id)}&role=${role}&window=${win}`, false);
+  }
+  taskPlane(grouping: string, role: string, win: number, q = '') {
+    return this.get<TaskPlane>(`/api/tasks/plane?grouping=${grouping}&role=${role}&window=${win}${q ? '&q=' + encodeURIComponent(q) : ''}`, false);
+  }
+  tasks(q: TaskQuery) { return firstValueFrom(this.http.post<TaskPage>('/api/tasks/query', q)); }
 
   async saveNotes(id: string, notes: string): Promise<Details> {
     const d = await firstValueFrom(this.http.put<Details>(`/api/nodes/${encodeURIComponent(id)}/notes`, { notes }));

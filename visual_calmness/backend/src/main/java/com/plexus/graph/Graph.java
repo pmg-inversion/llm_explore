@@ -78,6 +78,18 @@ public final class Graph {
 
     public Map<String, List<String>> attrs(String id) { return attrs.getOrDefault(id, Map.of()); }
 
+    public List<String> parents(String id) { return parents.getOrDefault(id, List.of()); }
+
+    public List<String> children(String id) { return children.getOrDefault(id, List.of()); }
+
+    public List<Lat> lateral(String id) { return lateral.getOrDefault(id, List.of()); }
+
+    /** An entity of a type by the id it has in its source system (a Jira project key, say). */
+    public Optional<Node> byExternal(String type, String externalId) {
+        if (externalId == null) return Optional.empty();
+        return nodes.values().stream().filter(n -> n.type().equals(type) && externalId.equals(n.externalId())).findFirst();
+    }
+
     public Optional<Node> byEmail(String email) {
         return email == null ? Optional.empty() : Optional.ofNullable(byEmail.get(email.toLowerCase(Locale.ROOT)));
     }

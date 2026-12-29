@@ -1,7 +1,8 @@
 import { AfterViewInit, Component, ElementRef, Injector, OnDestroy, effect, inject, untracked, viewChild } from '@angular/core';
 import { Api } from '../core/api';
 import { esc, svgIcon } from '../core/icons';
-import { Plex } from '../core/models';
+import { Plex, V5 } from '../core/models';
+import { TaskStore, vsum } from '../core/tasks';
 import { GraphStore } from '../core/store';
 
 type Role = 'focus' | 'par' | 'ch' | 'jump' | 'sib';
@@ -29,6 +30,10 @@ interface Rec {
 })
 export class FocusView implements AfterViewInit, OnDestroy {
   private store = inject(GraphStore);
+  private ts = inject(TaskStore);
+  /** Tasks tying each entity to the centre, by status: counts on cards and thicker lines. */
+  private tlm = new Map<string, V5>();
+  private raw: Plex | null = null;
   private api = inject(Api);
   private injector = inject(Injector);
   private host = inject(ElementRef<HTMLElement>).nativeElement as HTMLElement;
@@ -57,6 +62,8 @@ export class FocusView implements AfterViewInit, OnDestroy {
       if (this.store.ready() && f) untracked(() => this.load(f));
     }, { injector: this.injector });
     effect(() => { this.store.adv(); untracked(() => this.drawEdges()); }, { injector: this.injector });
+    // the header's task filters change the task links, not the entity links
+    effect(() => { this.ts.ru(); this.ts.role(); untracked(() => { if (this.raw) { this.plex = this.withTasks(this.raw); this.render(true); } }); }, { injector: this.injector });
     this.ro = new ResizeObserver(() => { clearTimeout(this.rzT); this.rzT = window.setTimeout(() => this.render(true), 60); });
     this.ro.observe(this.host);
     this.bind();
@@ -73,8 +80,20 @@ export class FocusView implements AfterViewInit, OnDestroy {
     const n = ++this.seq;
     const p = await this.api.plex(id);
     if (n !== this.seq) return;              // a newer focus won
-    this.plex = p;
+    this.raw = p;
+    this.plex = this.withTasks(p);
     this.render(false);
+  }
+
+  /** Links made of tasks: every card tied to the centre by tasks gets a count; those not linked otherwise form a group. */
+  private withTasks(p: Plex): Plex {
+    const tl = this.ts.taskLinks(p.focus);
+    this.tlm = new Map(tl.map(x => [x.id, x.v]));
+    const seen = new Set([p.focus, ...p.parents, ...p.children, ...p.siblings, ...p.groups.flatMap(g => g.items.map(i => i.id))]);
+    const extra = tl.filter(x => !seen.has(x.id) && this.store.nodes.has(x.id));
+    if (!extra.length) return p;
+    const type = this.store.nodes.get(p.focus)?.type ?? '';
+    return { ...p, groups: [...p.groups, { label: this.ts.linkLabel(type), items: extra.map(x => ({ id: x.id, t: 'tasks', c: 0 })) }] };
   }
 
   // ---------- layout ----------
@@ -128,7 +147,8 @@ export class FocusView implements AfterViewInit, OnDestroy {
     }
     p.groups.forEach(g => {
       const q = quota.get(g.label) ?? g.items.length;
-      const keep = q < g.items.length ? [...g.items].sort((a, b) => deg(a.id, b.id)).slice(0, q) : g.items;
+      const by = g.items[0]?.t === 'tasks' ? (a: { id: string }, b: { id: string }) => vsum(this.tlm.get(b.id)!) - vsum(this.tlm.get(a.id)!) : (a: { id: string }, b: { id: string }) => deg(a.id, b.id);
+      const keep = q < g.items.length ? [...g.items].sort(by).slice(0, q) : g.items;
       left.push({ label: q < g.items.length ? `${g.label} · ${q} of ${g.items.length}` : `${g.label} · ${g.items.length}` });
       keep.forEach(l => left.push({ id: l.id, r: 'jump', t: l.t, c: l.c }));
     });
@@ -140,7 +160,7 @@ export class FocusView implements AfterViewInit, OnDestroy {
 
   private nodeHTML(id: string) {
     const n = this.store.nodes.get(id)!;
-    return `<span class="ic">${svgIcon(n.type)}</span><span class="tx"><span class="l">${esc(n.title)}</span><small>${esc(this.store.typeName(n.type) === n.sub || !n.sub ? this.store.typeName(n.type) : this.store.typeName(n.type) + ' · ' + n.sub)}</small></span><span class="bd" title="Show its other links"></span>`;
+    return `<span class="ic">${svgIcon(n.type)}</span><span class="tx"><span class="l">${esc(n.title)}</span><small>${esc(this.store.typeName(n.type) === n.sub || !n.sub ? this.store.typeName(n.type) : this.store.typeName(n.type) + ' · ' + n.sub)}</small></span><span class="bd" title="Show its other links"></span><span class="tk"></span>`;
   }
 
   private render(instant: boolean) {
@@ -180,6 +200,13 @@ export class FocusView implements AfterViewInit, OnDestroy {
       if (r.leave || id === p.focus) return;
       const k = [...(this.store.adj.get(id) ?? [])].filter(x => !shown.has(x)).length;
       (r.el.querySelector('.bd') as HTMLElement).textContent = k ? '+' + k : '';
+    });
+    // task count pill: how many tasks tie the card to the centre; red when some are blocked
+    const ftype = this.store.nodes.get(p.focus)!.type;
+    this.recs.forEach((r, id) => {
+      if (r.leave) return;
+      const v = id !== p.focus ? this.tlm.get(id) : undefined, tk = r.el.querySelector('.tk') as HTMLElement;
+      tk.textContent = v ? String(vsum(v)) : ''; tk.classList.toggle('b', !!v && v[3] > 0); tk.title = v ? this.ts.linkTitle(ftype, v) : '';
     });
     this.recs.forEach(r => { r.w = r.el.offsetWidth; r.h = r.el.offsetHeight; });
     this.labelsRef().nativeElement.innerHTML = lab.map(l =>
@@ -231,8 +258,10 @@ export class FocusView implements AfterViewInit, OnDestroy {
     }
     this.recs.forEach((r, id) => {
       if (id === focus || r.leave) return;
-      const cls = (r.role === 'sib' ? 'sib' : '') + (r.ec ? ' inf' : '') + (this.hov === id ? ' hl' : '');
-      s += `<path class="${cls}" d="${this.edgePath(r, f)}" style="--c:var(--t-${this.store.nodes.get(id)!.type});opacity:${r.o.toFixed(2)}"/>`;
+      const cls = (r.role === 'sib' ? 'sib' : '') + (r.ec ? ' inf' : '') + (this.hov === id ? ' hl' : ''), v = this.tlm.get(id);
+      // the more tasks behind a link, the thicker it is
+      const sw = v ? `;stroke-width:${(1.8 + Math.min(4.5, Math.log2(vsum(v)) * .8)).toFixed(1)}px` : '';
+      s += `<path class="${cls}" d="${this.edgePath(r, f)}" style="--c:var(--t-${this.store.nodes.get(id)!.type});opacity:${r.o.toFixed(2)}${sw}"/>`;
     });
     this.edgesRef().nativeElement.innerHTML = s;
   }

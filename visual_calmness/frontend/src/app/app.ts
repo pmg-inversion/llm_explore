@@ -1,9 +1,12 @@
-import { Component, HostListener, inject } from '@angular/core';
+import { Component, HostListener, effect, inject } from '@angular/core';
 import { GraphStore } from './core/store';
 import { View } from './core/models';
+import { TaskStore } from './core/tasks';
 import { FocusView } from './views/focus-view';
 import { MapView } from './views/map-view';
 import { LayersView } from './views/layers-view';
+import { MatrixView } from './views/matrix-view';
+import { TaskList } from './shared/task-list';
 import { DetailsPanel } from './panel/details-panel';
 import { Legend } from './panel/legend';
 import { SearchBox } from './shared/search-box';
@@ -11,7 +14,7 @@ import { BrowseDialog } from './shared/browse-dialog';
 
 @Component({
   selector: 'app-root',
-  imports: [FocusView, MapView, LayersView, DetailsPanel, Legend, SearchBox, BrowseDialog],
+  imports: [FocusView, MapView, LayersView, MatrixView, TaskList, DetailsPanel, Legend, SearchBox, BrowseDialog],
   template: `
     <header>
       <div class="brand">
@@ -25,6 +28,14 @@ import { BrowseDialog } from './shared/browse-dialog';
           <button [attr.aria-pressed]="store.view() === v.id" (click)="store.view.set(v.id)">{{ v.name }}</button>
         }
       </div>
+      <div class="tsel" role="group" aria-label="Jira tasks"><span>Tasks</span>
+        <select aria-label="People's part in tasks" [value]="ts.role()" (change)="ts.role.set($any($event.target).value)">
+          <option value="a">as assignee</option><option value="t">as tester</option><option value="r">as reporter</option>
+        </select>
+        <select aria-label="Which tasks" [value]="'' + ts.win()" (change)="ts.win.set($any(+$any($event.target).value))">
+          @for (w of wins; track w[0]) { <option [value]="w[0]" [selected]="+w[0] === ts.win()">{{ w[1] }}</option> }
+        </select>
+      </div>
       <label class="tog" [style.visibility]="store.view() === 'focus' ? '' : 'hidden'">
         <input type="checkbox" [checked]="store.adv()" (change)="store.adv.set($any($event.target).checked)"> Advanced
       </label>
@@ -36,8 +47,10 @@ import { BrowseDialog } from './shared/browse-dialog';
             @case ('focus') { <app-focus-view /> }
             @case ('map') { <app-map-view /> }
             @case ('3d') { <app-layers-view /> }
+            @case ('matrix') { <app-matrix-view /> }
           }
-          @if (store.view() !== 'map') {
+          <app-task-list />
+          @if (store.view() === 'focus' || store.view() === '3d') {
             <div id="crumbs">
               <button id="back" [disabled]="!store.history().length" (click)="store.back()">← Back</button>
               <span id="trail">
@@ -62,9 +75,14 @@ import { BrowseDialog } from './shared/browse-dialog';
 })
 export class App {
   protected store = inject(GraphStore);
-  protected views: { id: View; name: string }[] = [{ id: 'focus', name: 'Focus' }, { id: 'map', name: 'Map' }, { id: '3d', name: '3D layers' }];
+  protected ts = inject(TaskStore);
+  protected views: { id: View; name: string }[] = [{ id: 'focus', name: 'Focus' }, { id: 'map', name: 'Map' }, { id: '3d', name: '3D layers' }, { id: 'matrix', name: 'Matrix' }];
+  protected wins: [string, string][] = [['0', 'open'], ['30', 'open + 30 days'], ['90', 'open + 90 days'], ['-1', 'all']];
 
-  constructor() { this.store.load(); }
+  constructor() {
+    this.store.load();
+    effect(() => { this.store.view(); this.ts.list.set(null); });   // a task list belongs to the view it was opened in
+  }
 
   protected trail() { return this.store.history().slice(-4); }
 
@@ -75,5 +93,6 @@ export class App {
       (document.querySelector('header .search input') as HTMLInputElement | null)?.focus();
     } else if (e.key === 'Backspace' && e.altKey) this.store.back();
     else if (e.key === 'Escape' && this.store.browse()) this.store.browse.set(null);
+    else if (e.key === 'Escape' && this.ts.list()) { e.stopImmediatePropagation(); this.ts.list.set(null); }
   }
 }

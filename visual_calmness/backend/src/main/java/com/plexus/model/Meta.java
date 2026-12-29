@@ -11,8 +11,10 @@ public final class Meta {
 
     public static final Map<String, TypeInfo> TYPES = new LinkedHashMap<>();
     public static final List<String> LAYERS = List.of(
-            "Organisation", "People", "Projects and epics", "Products and components",
+            "Organisation", "People", "Projects and epics", "Jira tasks", "Products and components",
             "Subject areas and platforms", "Clients");
+    /** The layer of Jira tasks: no entity type lives there; tasks are drawn per epic. */
+    public static final int TASK_LAYER = 3;
     /** Link type -> [label seen from src, label seen from dst]. */
     public static final Map<String, List<String>> LINKS = new LinkedHashMap<>();
 
@@ -21,11 +23,11 @@ public final class Meta {
         TYPES.put("employee", new TypeInfo("Employee", 1, "HR / LDAP · Jira · GitLab"));
         TYPES.put("project", new TypeInfo("Project", 2, "Jira project"));
         TYPES.put("epic", new TypeInfo("Epic / milestone", 2, "Jira"));
-        TYPES.put("product", new TypeInfo("Product", 3, "Corporate DB · products"));
-        TYPES.put("component", new TypeInfo("Component", 3, "Corporate DB · Jira component · GitLab repository"));
-        TYPES.put("domain", new TypeInfo("Subject area", 4, "Confluence space"));
-        TYPES.put("env", new TypeInfo("Platform", 4, "Corporate DB · platforms"));
-        TYPES.put("client", new TypeInfo("Client", 5, "Corporate DB · CRM"));
+        TYPES.put("product", new TypeInfo("Product", 4, "Corporate DB · products"));
+        TYPES.put("component", new TypeInfo("Component", 4, "Corporate DB · Jira component · GitLab repository"));
+        TYPES.put("domain", new TypeInfo("Subject area", 5, "Confluence space"));
+        TYPES.put("env", new TypeInfo("Platform", 5, "Corporate DB · platforms"));
+        TYPES.put("client", new TypeInfo("Client", 6, "Corporate DB · CRM"));
 
         LINKS.put("supports", List.of("Supports", "Supported by"));
         LINKS.put("knows", List.of("Knows", "Known by"));

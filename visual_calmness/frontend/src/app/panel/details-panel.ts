@@ -2,10 +2,12 @@ import { Component, effect, inject, signal } from '@angular/core';
 import { Api } from '../core/api';
 import { Details } from '../core/models';
 import { GraphStore } from '../core/store';
+import { JiraCard } from './jira-card';
 
 /** The selected entity: where it comes from, an automatic finding, all its links grouped by type, editable notes. */
 @Component({
   selector: 'app-details-panel',
+  imports: [JiraCard],
   template: `
     @if (d(); as d) {
       <div id="pinfo" aria-live="polite">
@@ -14,6 +16,7 @@ import { GraphStore } from '../core/store';
         <p class="sub">{{ d.node.sub }}</p>
         @if (d.insight; as ins) { <p class="ins" [class.warn]="ins.warn">{{ ins.text }}</p> }
         <p class="src">Source: {{ d.sourceText }}</p>
+        <app-jira-card />
         @if (d.parents.length) {
           <h3>Parent</h3>
           <ul>@for (n of d.parents; track n.id) { <li><button class="li t-{{ n.type }}" (click)="store.go(n.id)"><i></i><span>{{ n.title }}</span><small>{{ n.sub }}</small></button></li> }</ul>

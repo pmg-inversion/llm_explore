@@ -26,10 +26,11 @@ public class GraphController {
         this.props = props;
     }
 
-    public record MetaView(Map<String, Meta.TypeInfo> types, List<String> layers, Map<String, List<String>> links) {}
+    /** taskLayer: index of the layer that holds Jira tasks rather than entities. */
+    public record MetaView(Map<String, Meta.TypeInfo> types, List<String> layers, Map<String, List<String>> links, int taskLayer) {}
 
     @GetMapping("/meta")
-    public MetaView meta() { return new MetaView(Meta.TYPES, Meta.LAYERS, Meta.LINKS); }
+    public MetaView meta() { return new MetaView(Meta.TYPES, Meta.LAYERS, Meta.LINKS, Meta.TASK_LAYER); }
 
     /** Every entity and link in compact form: for the 3D view, the catalogue and client-side peeking. */
     @GetMapping("/graph")

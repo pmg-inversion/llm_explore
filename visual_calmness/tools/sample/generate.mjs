@@ -364,6 +364,112 @@ INTERNAL.forEach(([title, ps, target, en_]) => {
   sample(people.filter(p => p.roles.includes('Support')).map(p => p.id), int(4, 8)).forEach(p => edge(p, id, 'works'));
 });
 
+/* ---------- Jira tasks ---------- */
+// Generated last, so the entities above come out the same as before. Dates are days before "today";
+// the mockup counts from the day it is opened and the SQL from the day it is loaded.
+// Status names are Jira workflow statuses; the app maps each to one of five categories (see STATUS_CAT).
+const STATUS_CAT = {
+  'Backlog': 'todo', 'To Do': 'todo', 'Selected for development': 'todo',
+  'In Progress': 'prog', 'In Development': 'prog',
+  'Code Review': 'review', 'In Testing': 'review', 'Ready for QA': 'review',
+  'Blocked': 'blocked', 'Waiting for customer': 'blocked',
+  'Done': 'done', 'Closed': 'done', "Won't Do": 'done',
+};
+const STATUS_OF = { todo: [['To Do', 5], ['Backlog', 3], ['Selected for development', 2]], prog: [['In Progress', 7], ['In Development', 2]],
+  review: [['Code Review', 4], ['In Testing', 4], ['Ready for QA', 2]], blocked: [['Blocked', 3], ['Waiting for customer', 1]], done: [['Done', 8], ['Closed', 2], ["Won't Do", .6]] };
+const wpick = ws => { let r = rnd() * ws.reduce((a, [, w]) => a + w, 0); for (const [v, w] of ws) if ((r -= w) <= 0) return v; return ws[0][0]; };
+const MIX = { 'Done': [['done', 94], ['todo', 6]], 'In progress': [['done', 42], ['prog', 15], ['review', 12], ['todo', 24], ['blocked', 7]],
+  'Planned': [['todo', 84], ['prog', 8], ['blocked', 3], ['done', 5]], support: [['done', 55], ['prog', 12], ['review', 8], ['todo', 15], ['blocked', 10]] };
+const REF = Date.UTC(2026, 11, 29);
+const sprintOf = ago => { const d = new Date(REF - ago * 864e5), y = d.getUTCFullYear(), doy = Math.floor((d - Date.UTC(y, 0, 1)) / 864e5); return `${y} S${Math.min(26, Math.floor(doy / 14) + 1)}`; };
+const kindOf = id => N.get(id).type;
+const latTo = (id, t, dir) => E.filter(([s, d, tt]) => tt === t && (dir ? d === id : s === id)).map(([s, d]) => dir ? s : d);
+const childrenOf = id => [...N.values()].filter(n => n.par.includes(id)).map(n => n.id);
+const productOfComp = c => { let n = N.get(c); while (n && n.type !== 'product') n = N.get(n.par[0]); return n ? n.id : null; };
+const roleOf = id => N.get(id).attrs.role || [];
+const devsOf = ps => people.filter(p => ps.some(x => prodsOfTeam(p.team).includes(x)) && (p.roles.includes('Development') || p.roles.includes('Data'))).map(p => p.id);
+const QA_FOR = { pbill: 'tqab', pctr: 'tqab', ppri: 'tqab', pinv: 'tqab', ppgw: 'tqab', pcrm: 'tqac', pmob: 'tqac', pptl: 'tqac', ploy: 'tqac', pntf: 'tqac' };
+const qaOf = ps => { const ts = new Set(ps.map(p => QA_FOR[p] || 'tqaa')); const q = people.filter(p => ts.has(p.team) && p.roles.includes('Testing')).map(p => p.id); return q.length ? q : qaPeople; };
+const supportPeople = people.filter(p => p.roles.includes('Support')).map(p => p.id);
+const OBJ = ['bulk edit', 'audit log entries', 'CSV export', 'filter by date range', 'retry policy', 'rate limits', 'multi-currency amounts', 'partial refunds',
+  'role-based access', 'status webhook', 'search by phone number', 'paging in long lists', 'SLA timers', 'draft saving', 'e-mail notifications', 'PDF preview',
+  'time zone handling', 'saved views', 'field validation', 'keyboard shortcuts', 'import from Excel', 'change history'];
+const BUG = ['rounding error on totals', 'timeout under load', 'error on empty input', 'wrong date in export', 'duplicate records after retry', 'memory leak in worker',
+  'slow query on large accounts', 'screen freezes on save', 'missing translation', 'wrong tax for EU clients', 'race condition in scheduler', 'error 500 on expired token',
+  'stale cache after update', 'totals differ from report', 'lost update on concurrent edit', 'broken sort order'];
+const CHORE = ['upgrade dependencies', 'add integration tests', 'update runbook', 'refactor config loading', 'add metrics and alerts', 'move CI pipeline', 'remove old feature flags',
+  'review index usage', 'write API docs', 'refresh staging data', 'load test', 'fix security scan findings'];
+const SPECIAL = [[/Port|PostgreSQL|PG\b/, ['port {c} packages to PL/pgSQL', 'compare {c} results on PostgreSQL', 'rewrite Oracle hints in {c}']],
+  [/Kubernetes/, ['Helm chart for {c}', 'readiness probes for {c}', 'move {c} secrets to Vault']], [/SSO/, ['OIDC login for {c}', 'map roles from the identity service in {c}']],
+  [/Tracing|Observability/, ['trace spans in {c}', 'dashboards for {c}']], [/accessibility/i, ['screen reader labels in {c}', 'contrast fixes in {c}']],
+  [/setup|go-live|migration|rollout/i, ['configure {c} for the client', 'data mapping for {c}', 'acceptance test plan for {c}']], [/Kafka/, ['publish {c} events to Kafka', 'consumer lag alerts for {c}']]];
+const cap1 = s => s[0].toUpperCase() + s.slice(1);
+const titleFor = (type, comp, epicTitle) => {
+  const c = comp ? N.get(comp).title : 'service';
+  const sp = SPECIAL.find(([re]) => re.test(epicTitle || ''));
+  if (sp && type !== 'B' && chance(.45)) return cap1(pick(sp[1]).replace('{c}', c));
+  if (type === 'B') return `${c}: ${pick(BUG)}`;
+  if (type === 'T') return `${c}: ${pick(CHORE)}`;
+  return `${c}: ${pick(['add', 'support', 'allow', 'show', 'improve'])} ${pick(OBJ)}`;
+};
+const TASKS = [];
+const counter = {};
+const mkTask = (proj, key, container, epicTitle, status, comps0, assign, test, report) => {
+  const cat = wpick(MIX[status] || MIX['In progress']);
+  const type = status === 'support' ? wpick([['B', 6], ['T', 3], ['S', 1]]) : wpick([['S', 5], ['T', 3], ['B', 2]]);
+  const comps = comps0.length ? [pick(comps0)] : [];
+  if (comps.length && chance(.18)) { const p = productOfComp(comps[0]); const sib = p ? compsOf[p].filter(x => x !== comps[0]) : []; if (sib.length) comps.push(pick(sib)); }
+  const prio = wpick([[1, 1], [2, 2.5], [3, 5], [4, 1.5]]);
+  const created = cat === 'done' ? int(40, 420) : int(3, 260);
+  let updated, resolved = '';
+  if (cat === 'done') { resolved = status === 'Done' ? int(15, 380) : int(0, Math.min(created - 1, 150)); updated = Math.max(0, resolved - int(0, 2)); }
+  else if (cat === 'todo') updated = chance(.35) ? int(30, Math.max(31, created)) : int(0, Math.min(created, 30));
+  else updated = chance(.15) ? int(30, Math.max(31, Math.min(created, 120))) : int(0, Math.min(created, 12));
+  updated = Math.min(updated, created);
+  const sprint = cat === 'done' ? sprintOf(resolved) : cat === 'todo' ? (chance(.35) ? sprintOf(chance(.5) ? 0 : -14) : '') : sprintOf(Math.min(updated, 13));
+  const a = cat === 'todo' && chance(.3) ? '' : assign() || '';
+  const t = type !== 'T' && (cat === 'review' || cat === 'done' || (cat === 'prog' && chance(.3))) && chance(.8) ? test() || '' : '';
+  const r = report(type, a) || a || '';
+  counter[proj] = (counter[proj] || 99) + 1;
+  TASKS.push({ key: `${key}-${counter[proj]}`, title: titleFor(type, comps[0], epicTitle), type, status: wpick(STATUS_OF[cat]), prio, c: container, p: proj, a, t, r: r === a && type === 'B' ? '' : r, comps, created, updated, resolved, sprint });
+};
+const projects = [...N.values()].filter(n => n.type === 'project');
+projects.forEach(pr => {
+  const key = (pr.sub.match(/Jira project (\w+)/) || [])[1]; if (!key) return;
+  const epics = childrenOf(pr.id).filter(e => kindOf(e) === 'epic' && !N.get(e).sub.startsWith('Milestone'));
+  const pWorkers = latTo(pr.id, 'works', 1);
+  const pms = pWorkers.filter(p => roleOf(p).includes('Management'));
+  const covers = latTo(pr.id, 'covers', 0);
+  if (!epics.length) {
+    // a support contract: bugs and requests against the products it covers, no epics
+    const comps = covers.flatMap(p => compsOf[p] || []), sup = pWorkers.filter(p => roleOf(p).includes('Support'));
+    const devs = devsOf(covers);
+    const n = int(90, 150);
+    for (let i = 0; i < n; i++) mkTask(pr.id, key, pr.id, pr.title, 'support', comps,
+      () => chance(.6) && sup.length ? pick(sup) : pick(devs.length ? devs : sup),
+      () => pick(qaOf(covers)), () => pick(chance(.7) ? supportPeople.filter(p => teamOf(p) === 'tl1') : sup.length ? sup : supportPeople));
+    return;
+  }
+  epics.forEach(eid => {
+    const ep = N.get(eid), st = (ep.attrs.status || ['In progress'])[0];
+    let comps = latTo(eid, 'changes', 0).filter(c => kindOf(c) === 'component');
+    if (!comps.length) comps = epics.flatMap(e => latTo(e, 'changes', 0)).filter(c => kindOf(c) === 'component');
+    const prods = uniqA(comps.map(productOfComp));
+    const workers = latTo(eid, 'works', 1);
+    const devs = workers.filter(p => !roleOf(p).includes('Testing') && !roleOf(p).includes('Analysis'));
+    const pool = devsOf(prods), testers = [...workers.filter(p => roleOf(p).includes('Testing')), ...sample(qaOf(prods), 2)];
+    const bas = workers.filter(p => roleOf(p).includes('Analysis'));
+    const core = /^ep[1-7]$/.test(eid);
+    const n = Math.round((st === 'Planned' ? int(4, 14) : int(18, 44)) * (core ? 1.6 : 1));
+    for (let i = 0; i < n; i++) mkTask(pr.id, key, chance(.04) ? pr.id : eid, ep.title, st, comps,
+      () => chance(.78) && devs.length ? pick(devs) : pick(pool.length ? pool : people.map(p => p.id)),
+      () => pick(testers),
+      (type, a) => type === 'S' ? pick(bas.length && chance(.6) ? bas : pms.length ? pms : workers.length ? workers : pWorkers)
+        : type === 'B' ? pick(chance(.6) ? testers : supportPeople) : a || pick(devs.length ? devs : pool));
+  });
+});
+function uniqA(a) { return [...new Set(a.filter(Boolean))]; }
+
 /* ---------- write ---------- */
 const nodes = [...N.values()];
 const parentEdges = nodes.reduce((a, n) => a + n.par.length, 0);
@@ -385,6 +491,12 @@ const block = [
   'const EDGES = `' + edgesTxt + '`;',
   '',
   'const NOTES = ' + JSON.stringify(NOTES, null, 2).replace(/^ {2}"(\w+)":/gm, '  $1:') + ';',
+  '',
+  '/* Jira workflow status -> category (todo, prog = in progress, review = review / test, blocked, done) */',
+  'const STATUS_CAT = ' + JSON.stringify(STATUS_CAT) + ';',
+  '/* Jira tasks: key|title|type (S story, T task, B bug)|status|priority (1 highest..4 low)|epic, or project when the task has no epic|',
+  '   assignee|tester|reporter|components (+)|created|updated|resolved (days before today)|sprint */',
+  'const TASKS = `' + TASKS.map(t => [t.key, t.title, t.type, t.status, t.prio, t.c, t.a, t.t, t.r, t.comps.join('+'), t.created, t.updated, t.resolved, t.sprint].join('|')).join('\n') + '`;',
   '/* @sample-data:end */',
 ].join('\n');
 
@@ -426,6 +538,25 @@ for (const part of chunks(allEdges, 400)) {
 }
 writeFileSync(resolve(ROOT, 'backend/src/main/resources/db/sample/sample-data.sql'), sql);
 
+// Jira tasks: their own file, loaded after the entities (see SampleDataLoader)
+for (const t of TASKS) if (/[|`\n]/.test(t.title)) throw new Error('reserved character in ' + t.title);
+const TYPE = { S: 'Story', T: 'Task', B: 'Bug' }, PRIO = ['', 'Highest', 'High', 'Medium', 'Low'];
+const ago = d => d === '' ? 'null' : `now() - interval '${d} day'`;
+let tsql = `-- Sample Jira tasks for the sample company (generated by tools/sample/generate.mjs; do not edit by hand).
+-- Dates are relative to the moment the file is loaded. ${TASKS.length} tasks.
+`;
+for (const part of chunks(TASKS, 300)) {
+  tsql += '\ninsert into task (key, project_id, epic_id, title, type, status, jira_category, priority, sprint, created_at, updated_at, resolved_at) values\n' + part.map(t => {
+    const cat = STATUS_CAT[t.status];
+    return `  (${q(t.key)}, ${q(t.p)}, ${t.c === t.p ? 'null' : q(t.c)}, ${q(t.title)}, '${TYPE[t.type]}', ${q(t.status)}, '${cat === 'todo' ? 'new' : cat === 'done' ? 'done' : 'indeterminate'}', '${PRIO[t.prio]}', ${q(t.sprint)}, ${ago(t.created)}, ${ago(t.updated)}, ${ago(t.resolved)})`;
+  }).join(',\n') + ';\n';
+}
+const links = TASKS.flatMap(t => [...[['assignee', t.a], ['tester', t.t], ['reporter', t.r]].filter(([, v]) => v).map(([r, v]) => [t.key, v, r]), ...t.comps.map(c => [t.key, c, 'component'])]);
+for (const part of chunks(links, 500)) tsql += '\ninsert into task_link (task_key, entity_id, role) values\n' + part.map(r => `  (${r.map(q).join(', ')})`).join(',\n') + ';\n';
+writeFileSync(resolve(ROOT, 'backend/src/main/resources/db/sample/sample-tasks.sql'), tsql);
+
 const count = t => nodes.filter(n => n.type === t).length;
 console.log(`${nodes.length} entities, ${E.length + parentEdges} links (${parentEdges} parent), ${attrRows.length} attribute values`);
+const cats = TASKS.reduce((a, t) => (a[STATUS_CAT[t.status]] = (a[STATUS_CAT[t.status]] || 0) + 1, a), {});
+console.log(`${TASKS.length} tasks, ${links.length} task links`, cats, `unassigned ${TASKS.filter(t => !t.a).length}, no epic ${TASKS.filter(t => t.c === t.p).length}`);
 console.log(Object.fromEntries(['dept', 'employee', 'project', 'epic', 'product', 'component', 'domain', 'env', 'client'].map(t => [t, count(t)])));

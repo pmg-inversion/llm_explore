@@ -31,6 +31,10 @@ plexus:
   # CORS origins for running the Angular dev server separately (ng serve).
   cors-origins: ${PLEXUS_CORS_ORIGINS:http://localhost:4200}
 
+  tasks:
+    # Rebuild the task snapshot this often, so ages and the activity window stay current between syncs.
+    refresh: PT6H
+
   sync:
     # Cron for syncing every enabled connector; "-" disables the schedule (manual POST /api/sync/{source} still works).
     cron: ${PLEXUS_SYNC_CRON:-}
@@ -42,6 +46,15 @@ plexus:
       user: ${JIRA_USER:}
       token: ${JIRA_TOKEN:}
       project-keys: ${JIRA_PROJECTS:}
+      # The task cache: every issue of these projects except epics, synced incrementally (POST /api/sync/jira-tasks).
+      tasks:
+        enabled: ${JIRA_TASKS_ENABLED:false}
+        # Extra JQL, ANDed with the project filter, e.g. "created >= -730d" to skip ancient history.
+        jql: ${JIRA_TASKS_JQL:}
+        tester-field: ${JIRA_TESTER_FIELD:}
+        sprint-field: ${JIRA_SPRINT_FIELD:customfield_10020}
+        epic-field: ${JIRA_EPIC_FIELD:parent}
+        full-every-days: 7
     gitlab:
       enabled: ${GITLAB_ENABLED:false}
       base-url: ${GITLAB_URL:}

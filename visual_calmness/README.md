@@ -1,10 +1,22 @@
 # Plexus
 
-A graph of what the company builds and who knows what: products, components, subject areas, people, departments, projects, epics, clients and platforms, and the links between them. It has three views:
+A graph of what the company builds and who knows what: products, components, subject areas, people, departments, projects, epics, clients and platforms, and the links between them, plus the Jira tasks behind those links. It has four views:
 
 - **Focus**: TheBrain-style. Parents sit above the selected entity, children below, related entities on the left and siblings on the right. Hover a card, or tap its +N badge, to peek at its other links.
 - **Map**: entities in columns by layer, with routes traced on hover. It can also answer "how is A connected to B?" as the shortest routes between two entities.
 - **3D layers**: one plane per kind of entity. A list beside it names every entity of a layer and can be searched. Click a layer's name (on the canvas or in the list) to bring that layer forward as a flat **plane**, where its entities sit in boxes by the grouping you pick (see below). Esc or *← All layers* goes back to the stack.
+- **Matrix**: people × epics. Each cell counts the tasks one person has in one epic, in the chosen role, and a red dot marks blocked tasks. It follows the selection: a person shows their team, a project its epics, a component the epics with tasks on it.
+
+### Jira tasks
+
+There are far too many tasks to draw one by one, so tasks are not entities. They are counted onto the links between entities they touch: person and epic in each role, epic and component, product and epic. They show up as:
+
+- **Focus**: a count pill on each card tied to the centre by tasks (red if some are blocked), and a thicker line for more tasks. Partners linked only through tasks form a group such as *Task assignees · 13*.
+- **3D layers**: a *Jira tasks* layer with one ring per epic (or per project, for tasks with no epic), sized by its tasks and sliced by status. Hovering a person draws lines to their epics' rings.
+- **The task plane**: open the Jira tasks layer to see the tasks one by one, grouped by project → epic, status (a board), people (staff structure, in the chosen role), component, technology, sprint or age. Each box shows its 40 most urgent tasks (12 on the board) and lists the rest under *+N more*. Zoomed out, each box becomes a status bar.
+- **Details panel**: a Jira card with the entity's tasks by role and status, and its busiest people and epics. Any row opens a task list with status filters and task details.
+
+Two filters in the header apply everywhere: the **role** whose links are counted (assignee, tester or reporter) and the **window** (open only, open plus those closed in the last 30 or 90 days, or all). Statuses map to five categories (to do, in progress, review / test, blocked, done) through the `task_status` table. A status not listed there falls back to Jira's own status category.
 
 ### Groupings in a layer plane
 
@@ -14,6 +26,7 @@ A graph of what the company builds and who knows what: products, components, sub
 | People | Org structure (nested: department → team) · Role / skill · Project · Subject expertise (nested: area → section) · Platform skills (nested: group → platform) · Location |
 | Projects and epics | Project structure · Status · Client · Product affected · Quarter |
 | Products and components | Product structure (nested: product → component → module) · Platform · Subject area · Tech stack · Clients |
+| Jira tasks | Project → epic · Status (board) · People · Component · Technology · Sprint · Age (these are grouped by the server, see `TaskIndex.plane`) |
 | Subject areas and platforms | Hierarchy · Kind · Used by product |
 | Clients | Industry · Region · Product used · Platform |
 
@@ -41,7 +54,7 @@ docker compose up -d --build
 
 ### Sample data
 
-`tools/sample/generate.mjs` builds the sample from a hand-made core (`tools/sample/core.mjs`: the Tariff Engine, PostgreSQL port and Northwind stories) plus seeded generated data, and writes it to both `mockup/index.html` (between the `@sample-data` markers) and `backend/src/main/resources/db/sample/sample-data.sql`. Change the core or the generator, never the output:
+`tools/sample/generate.mjs` builds the sample from a hand-made core (`tools/sample/core.mjs`: the Tariff Engine, PostgreSQL port and Northwind stories) plus seeded generated data, and writes it to both `mockup/index.html` (between the `@sample-data` markers) and `backend/src/main/resources/db/sample/sample-data.sql`. It also writes about 3,600 Jira tasks to `sample-tasks.sql`, which the backend loads when the task table is empty. Change the core or the generator, never the output:
 
 ```bash
 node tools/sample/generate.mjs
@@ -82,6 +95,12 @@ docker build -t plexus-backend:dev backend    # runs the unit tests (GraphTest) 
 | `PUT /api/nodes/{id}/notes` | Save notes `{ "notes": "..." }` |
 | `POST /api/links` | Add a manual link `{ "src", "dst", "type" }` |
 | `GET /api/sync`, `POST /api/sync/{source}` | Connector status; run one connector now |
+| `GET /api/tasks/meta` | Status categories, the status mapping, the task count, the Jira URL |
+| `GET /api/tasks/rollup?window=` | Task counts on links, by status: person–container per role, component–container, product–container, per container. A container is an epic, or a project for its tasks with no epic |
+| `GET /api/tasks/summary?entity=&role=&window=` | The Jira card of an entity |
+| `GET /api/tasks?scope=&role=&container=&keys=&cat=&q=&window=&page=&size=` | A task list, most urgent first, with counts by status. `POST /api/tasks/query` takes the same fields as JSON, for long lists of keys |
+| `GET /api/tasks/plane?grouping=&role=&window=&q=` | The task plane as a tree of boxes, each with its first tasks; matches of `q` come first |
+| `GET /api/tasks/{key}`, `POST /api/tasks/reload` | One task; rebuild the in-memory task index |
 
 ## Connectors
 
@@ -90,6 +109,7 @@ Every connector is off until enabled. Set these variables in the shell, or in a 
 | Connector | Variables | What it brings in |
 |---|---|---|
 | Jira Cloud | `JIRA_ENABLED`, `JIRA_URL`, `JIRA_USER`, `JIRA_TOKEN`, `JIRA_PROJECTS` (e.g. `PGP,NWR`) | Projects and their epics. An epic's Jira components become *changes* links to components of the same name; its assignee becomes a *works on* link, matched by e-mail. |
+| Jira tasks | `JIRA_TASKS_ENABLED`, plus the Jira variables above. Optional: `JIRA_TASKS_JQL` (extra filter, e.g. `created >= -730d`), `JIRA_TESTER_FIELD` (a user-picker custom field), `JIRA_SPRINT_FIELD` (default `customfield_10020`), `JIRA_EPIC_FIELD` (default `parent`; or the old Epic Link field) | Every issue of the Jira projects except epics, into the task cache (`task`, `task_link`). The sync is incremental: it asks for issues updated since the last run. Every 7 days it does a full pass that also drops deleted issues. People are matched by e-mail and components by name. Run the `jira` connector first so that projects and epics exist. The in-memory index is rebuilt after each sync and every 6 hours. |
 | GitLab | `GITLAB_ENABLED`, `GITLAB_URL`, `GITLAB_TOKEN`, `GITLAB_GROUP` (e.g. `products/billing`) | Repositories matched to components by name (`tariff-engine` = Tariff Engine). Authors with at least 3 merged MRs in 180 days get an inferred *supports* link; confidence grows with the MR count. People are matched by GitLab username = `login`. |
 | Confluence Cloud | `CONFLUENCE_ENABLED`, `CONFLUENCE_URL`, `CONFLUENCE_USER`, `CONFLUENCE_TOKEN`, `CONFLUENCE_SPACES` | Each space becomes a subject area. A component is linked to a space when a page in it carries the component's name as a label. |
 | Corporate DB | `CORPDB_ENABLED`, `CORPDB_URL`, `CORPDB_USER`, `CORPDB_PASSWORD` | Products, components (with modules), departments, employees (with e-mail and login), clients, client↔product, component↔platform. The SQL lives in `application.yml` under `plexus.connectors.corpdb.queries`; the column names are the contract, so adapt the SQL to your schema. For Oracle, add the `ojdbc11` driver to `backend/pom.xml`. |
@@ -102,6 +122,7 @@ Run one connector now: `curl -X POST http://localhost:8091/api/sync/jira`. See t
 
 - The connectors are written against the public Jira, GitLab and Confluence APIs but have not been run against your instances. Expect to adjust field mappings on the first real sync.
 - There is no sign-in. Put the app behind your SSO (an OIDC proxy, or Spring Security with Keycloak or AD) before it holds real data. It should also respect Jira and Confluence permissions.
+- The task index lives in memory, like the graph: fine for a few hundred thousand tasks. Beyond that, move the rollups into SQL.
 - The 3D view and the catalogue load the whole graph, which suits up to a few thousand entities. Beyond that they need paging or server-side filtering.
 - On phones it works, but the Focus stage is small. It is built for desktop first.
 - Busy entities in Focus (a platform with 40 components and 28 people) show the most-linked ones that fit, labelled "23 of 40"; the details panel lists them all.
